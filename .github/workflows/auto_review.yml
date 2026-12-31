@@ -120,8 +120,13 @@ jobs:
               : '';
 
             const cliNote = result.official_cli_checked
-              ? '\n- NihiPerfCAD 本体 CLI (`validate-library`: 正規パーサ＋2D/3D実機検証): **合格**'
+              ? '\n- NihiPerfCAD CLI (`validate-library`: official parser + 2D/3D check): **Passed / 合格**'
               : '';
+
+            const guidesLinks =
+              `[日本語 (CONTRIBUTING.md)](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md) | ` +
+              `[English (CONTRIBUTING.en.md)](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.en.md) | ` +
+              `[简体中文 (CONTRIBUTING.zh-CN.md)](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.zh-CN.md)`;
 
             if (result.decision === 'skip_maintainer_infra') {
               core.info('Maintainer infrastructure PR; skipping auto-merge.');
@@ -137,12 +142,13 @@ jobs:
                 '## ❌ 自動審査リジェクト（クローズ） / Automatically Rejected',
                 '',
                 'セキュリティまたはリポジトリ運用ポリシー上の禁止事項が検出されたため，この PR を自動でクローズしました．',
+                'This PR was automatically closed due to a security or repository policy violation.',
                 '',
                 '### 違反内容 / Violations',
                 ...(result.reject_errors || []).map(e => `- ${escLine(e)}`),
                 ...(result.fix_errors || []).map(e => `- ${escLine(e)}`),
                 '',
-                '投稿ルールについては [CONTRIBUTING.md](https://github.com/' + owner + '/' + repo + '/blob/main/CONTRIBUTING.md) をご確認ください．',
+                '投稿ルール / Guidelines: ' + guidesLinks,
               ].join('\n');
 
               await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body });
@@ -158,11 +164,12 @@ jobs:
                 '## 🛠 自動審査：修正が必要です / Changes Requested',
                 '',
                 '以下の項目を修正して同じブランチへ再 push していただくと，自動で再検証されます．',
+                'Please fix the issues below and push to the same branch to automatically re-run validation.',
                 '',
                 '### 修正が必要な項目 / Errors',
                 ...(result.fix_errors || []).map(e => `- ${escLine(e)}`),
                 warningsMd,
-                'フォーマット仕様の詳細は [CONTRIBUTING.md](https://github.com/' + owner + '/' + repo + '/blob/main/CONTRIBUTING.md) をご確認ください．',
+                'フォーマット仕様 / Guidelines: ' + guidesLinks,
               ].join('\n');
 
               await github.rest.pulls.createReview({
@@ -184,12 +191,14 @@ jobs:
               const body = [
                 '## ✅ 自動審査に合格しました！ / Automated Validation Passed',
                 '',
-                'すべてのフォーマット・セキュリティ・重複チェックに合格しました．自動的に Approve および Squash Merge を実行します．' + cliNote,
+                'すべてのフォーマット・セキュリティ・重複チェックに合格しました．自動的に Approve および Squash Merge を実行します．',
+                'All schema, security, and duplicate checks passed. This PR will be automatically approved and squash-merged.' + cliNote,
                 '',
                 '### 検証済みライブラリ / Validated Libraries',
                 itemsMd || '- (none)',
                 warningsMd,
                 'マージ後，個別 ZIP ダウンロードおよび Web カタログへ数分以内に自動反映されます．ご投稿ありがとうございます！',
+                'After merge, the individual ZIP package and Web Catalog preview will be published within a few minutes. Thank you for your contribution!',
               ].join('\n');
 
               await github.rest.pulls.createReview({

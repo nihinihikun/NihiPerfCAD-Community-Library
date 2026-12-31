@@ -337,12 +337,12 @@ def check_inner_filename(rel_path: str, inner_rel: str, reject_errors: list[str]
             return
         if not SAFE_FILENAME_RE.match(seg):
             fix_errors.append(
-                f"`{safe_msg_val(rel_path)}`: ファイル名 `{safe_msg_val(seg)}` は英数字・`.`・`_`・`-` のみを使用してください（スペース・記号・非ASCII禁止）"
+                f"`{safe_msg_val(rel_path)}`: ファイル名 `{safe_msg_val(seg)}` は英数字・`.`・`_`・`-` のみを使用してください / Filename must use safe ASCII characters only (`A-Za-z0-9._-`)"
             )
         stem = seg.split(".", 1)[0].upper()
         if stem in WINDOWS_RESERVED_NAMES:
             fix_errors.append(
-                f"`{safe_msg_val(rel_path)}`: `{safe_msg_val(seg)}` は Windows 予約デバイス名のため使用できません"
+                f"`{safe_msg_val(rel_path)}`: `{safe_msg_val(seg)}` は Windows 予約デバイス名のため使用できません / Windows reserved filename is not allowed"
             )
 
 
@@ -360,65 +360,65 @@ def check_file_safety(
         mode = git_modes[rel_path]
         if mode != "100644":
             reject_errors.append(
-                f"`{rel_path}`: 許可されない Git ファイルモード `{mode}` です（実行権限 `100755`・シンボリックリンク `120000`・サブモジュール `160000` は禁止）"
+                f"`{safe_msg_val(rel_path)}`: 許可されない Git ファイルモード `{mode}` です（実行権限・symlink・submodule 禁止） / Disallowed Git mode `{mode}` (must be `100644`)"
             )
             return 0
 
     full = repo_root / rel_path
     if full.is_symlink():
-        reject_errors.append(f"`{rel_path}`: シンボリックリンクは禁止されています")
+        reject_errors.append(f"`{safe_msg_val(rel_path)}`: シンボリックリンクは禁止されています / Symlinks are not allowed")
         return 0
     if not full.is_file():
-        fix_errors.append(f"`{rel_path}`: ファイルが存在しません")
+        fix_errors.append(f"`{safe_msg_val(rel_path)}`: ファイルが存在しません / File not found")
         return 0
 
     ext = full.suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         reject_errors.append(
-            f"`{rel_path}`: 許可されていない拡張子 `{ext or '(なし)'}` です（許可: {', '.join(sorted(ALLOWED_EXTENSIONS))}）"
+            f"`{safe_msg_val(rel_path)}`: 許可されていない拡張子 `{ext or '(なし)'}` です（許可: {', '.join(sorted(ALLOWED_EXTENSIONS))}） / Disallowed file extension"
         )
         return 0
 
     size = full.stat().st_size
     if size > MAX_FILE_BYTES:
         fix_errors.append(
-            f"`{rel_path}`: ファイルサイズが上限（{MAX_FILE_BYTES // (1024 * 1024)} MB）を超えています（{size / (1024 * 1024):.2f} MB）"
+            f"`{safe_msg_val(rel_path)}`: ファイルサイズが上限（{MAX_FILE_BYTES // (1024 * 1024)} MB）を超えています（{size / (1024 * 1024):.2f} MB） / File exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit"
         )
 
     raw = full.read_bytes()
     if ext == ".png":
         if not raw.startswith(PNG_MAGIC) or len(raw) < 24 or raw[12:16] != b"IHDR":
-            reject_errors.append(f"`{rel_path}`: PNG ヘッダ（IHDR）が不正です（バイナリ偽装の可能性）")
+            reject_errors.append(f"`{safe_msg_val(rel_path)}`: PNG ヘッダ（IHDR）が不正です / Invalid PNG header (IHDR)")
             return size
         w, h = struct.unpack(">II", raw[16:24])
         if w == 0 or h == 0 or w > MAX_PNG_DIM or h > MAX_PNG_DIM:
             reject_errors.append(
-                f"`{rel_path}`: PNG 解像度（{w}x{h}）が許容上限（{MAX_PNG_DIM}x{MAX_PNG_DIM}）を超えています"
+                f"`{safe_msg_val(rel_path)}`: PNG 解像度（{w}x{h}）が許容上限（{MAX_PNG_DIM}x{MAX_PNG_DIM}）を超えています / PNG dimensions exceed {MAX_PNG_DIM}x{MAX_PNG_DIM}"
             )
     else:
         for magic in EXEC_MAGICS:
             if raw.startswith(magic):
-                reject_errors.append(f"`{rel_path}`: テキスト系拡張子に実行ファイルまたはアーカイブのヘッダが含まれています")
+                reject_errors.append(f"`{safe_msg_val(rel_path)}`: テキスト系拡張子に実行ファイルまたはアーカイブのヘッダが含まれています / Executable or archive magic bytes detected")
                 return size
         if b"\x00" in raw:
-            reject_errors.append(f"`{rel_path}`: テキストファイルに NUL バイトが含まれています")
+            reject_errors.append(f"`{safe_msg_val(rel_path)}`: テキストファイルに NUL バイトが含まれています / NUL byte detected in text file")
             return size
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
-            fix_errors.append(f"`{rel_path}`: UTF-8 テキストとしてデコードできません")
+            fix_errors.append(f"`{safe_msg_val(rel_path)}`: UTF-8 テキストとしてデコードできません / File must be valid UTF-8 text")
             return size
         if ext == ".svg" and DANGEROUS_SVG_RE.search(text):
             reject_errors.append(
-                f"`{rel_path}`: SVG 内にスクリプトまたはイベントハンドラ属性が含まれています（セキュリティ禁止事項）"
+                f"`{safe_msg_val(rel_path)}`: SVG 内にスクリプトまたはイベントハンドラ属性が含まれています / Active scripts or event handlers are forbidden in SVG"
             )
         elif ext == ".wrl" and DANGEROUS_WRL_RE.search(text):
             reject_errors.append(
-                f"`{rel_path}`: VRML (.wrl) 内に Script ノードまたは外部 URL 参照が含まれています（セキュリティ禁止事項）"
+                f"`{safe_msg_val(rel_path)}`: VRML (.wrl) 内に Script ノードまたは外部 URL 参照が含まれています / Script nodes and external URLs are forbidden in VRML"
             )
         elif ext == ".md" and DANGEROUS_MD_RE.search(text):
             reject_errors.append(
-                f"`{rel_path}`: Markdown 内に `<script>` または危険なスキームが含まれています"
+                f"`{safe_msg_val(rel_path)}`: Markdown 内に `<script>` または危険なスキームが含まれています / Active scripts or iframes are forbidden in Markdown"
             )
     return size
 
@@ -432,17 +432,17 @@ def validate_author_and_license(
 ) -> tuple[str, str]:
     author, lic = extract_author_license(data)
     if not author:
-        fix_errors.append(f"`{rel_toml}`: 作者名 `author` を記載してください（例: `author = \"{pr_author or 'your-github-id'}\"`）")
+        fix_errors.append(f"`{rel_toml}`: 作者名 `author` を記載してください（例: `author = \"{pr_author or 'your-github-id'}\"`） / Missing required `author` field")
     elif not SAFE_AUTHOR_RE.match(author):
-        fix_errors.append(f"`{rel_toml}`: `author`（`{safe_msg_val(author)}`）は有効な GitHub ユーザー名形式にしてください")
+        fix_errors.append(f"`{rel_toml}`: `author`（`{safe_msg_val(author)}`）は有効な GitHub ユーザー名形式にしてください / Invalid GitHub username format in `author`")
     elif pr_author and not is_maintainer and author.lower() != pr_author.lower():
         fix_errors.append(
-            f"`{rel_toml}`: `author`（`{safe_msg_val(author)}`）は PR 作成者の GitHub ID（`{safe_msg_val(pr_author)}`）と一致させてください（なりすまし防止）"
+            f"`{rel_toml}`: `author`（`{safe_msg_val(author)}`）は PR 作成者の GitHub ID（`{safe_msg_val(pr_author)}`）と一致させてください（なりすまし防止） / `author` must match the PR author's GitHub username"
         )
 
     if lic not in ALLOWED_LICENSES:
         fix_errors.append(
-            f"`{rel_toml}`: 許可されたライセンス識別子 `license` を記載してください（現在: `{safe_msg_val(lic) or '(未設定)'}` / 許可: {', '.join(sorted(ALLOWED_LICENSES))}）"
+            f"`{rel_toml}`: 許可されたライセンス識別子 `license` を記載してください（現在: `{safe_msg_val(lic) or '(未設定)'}` / 許可: {', '.join(sorted(ALLOWED_LICENSES))}） / Invalid or missing SPDX `license`"
         )
     return author, lic
 
@@ -1015,7 +1015,7 @@ def validate_pr(
         # Check git mode even before path validation (blocks submodules/symlinks anywhere)
         if status != "D" and rel_path in git_modes and git_modes[rel_path] != "100644" and not is_maintainer:
             reject_errors.append(
-                f"`{safe_msg_val(rel_path)}`: 許可されない Git ファイルモード `{git_modes[rel_path]}` が検出されました（実行権限・シンボリックリンク・サブモジュール禁止）"
+                f"`{safe_msg_val(rel_path)}`: 許可されない Git ファイルモード `{git_modes[rel_path]}` が検出されました（実行権限・シンボリックリンク・サブモジュール禁止） / Disallowed Git file mode `{git_modes[rel_path]}`"
             )
             continue
 
@@ -1025,23 +1025,22 @@ def validate_pr(
             if norm.startswith(("board/", "component/")):
                 if not is_maintainer:
                     fix_errors.append(
-                        f"`{safe_msg_val(rel_path)}`: パス階層またはフォルダ名が不正です．"
-                        f"`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`（英小文字・数字・`_`・`-` のみ）に配置してください"
+                        f"`{safe_msg_val(rel_path)}`: パス階層またはフォルダ名が不正です．`board/<category>/<board_id>/` または `component/<category>/<component_id>/`（英小文字・数字・`_`・`-` のみ）に配置してください / Invalid folder path or slug"
                     )
             elif not is_maintainer:
                 reject_errors.append(
-                    f"`{safe_msg_val(rel_path)}`: 許可されたパス（`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`）以外の変更は禁止されています"
+                    f"`{safe_msg_val(rel_path)}`: 許可されたパス（`board/<category>/<board_id>/` または `component/<category>/<component_id>/`）以外の変更は禁止されています / Modifying files outside allowed library folders is forbidden"
                 )
             continue
         kind, cat_slug, folder_rel, _inner = parsed
         if kind == "board" and cat_slug not in ALLOWED_BOARD_CATEGORIES:
             fix_errors.append(
-                f"`{rel_path}`: 基板カテゴリ `{cat_slug}` は許可されていません（許可: {', '.join(sorted(ALLOWED_BOARD_CATEGORIES))}）"
+                f"`{rel_path}`: 基板カテゴリ `{cat_slug}` は許可されていません（許可: {', '.join(sorted(ALLOWED_BOARD_CATEGORIES))}） / Unknown board category"
             )
             continue
         if kind == "component" and cat_slug not in ALLOWED_COMPONENT_CATEGORIES:
             fix_errors.append(
-                f"`{rel_path}`: 部品カテゴリ `{cat_slug}` は許可されていません（許可: {', '.join(sorted(ALLOWED_COMPONENT_CATEGORIES))}）"
+                f"`{rel_path}`: 部品カテゴリ `{cat_slug}` は許可されていません（許可: {', '.join(sorted(ALLOWED_COMPONENT_CATEGORIES))}） / Unknown component category"
             )
             continue
         touched_folders.setdefault(folder_rel, (kind, []))[1].append((status, rel_path))
@@ -1071,11 +1070,11 @@ def validate_pr(
             base_author, _ = extract_author_license(base_toml)
             if not base_author or base_author.lower() != pr_author.lower():
                 reject_errors.append(
-                    f"`{folder_rel}`: 既存の他者ライブラリ（author: `{base_author or '不明'}`）の改変・削除は禁止されています"
+                    f"`{folder_rel}`: 既存の他者ライブラリ（author: `{safe_msg_val(base_author) or '不明'}`）の改変・削除は禁止されています / Cannot modify or delete another author's library"
                 )
                 continue
             if any(st == "D" and rp == toml_rel for st, rp in files):
-                reject_errors.append(f"`{folder_rel}`: 既存ライブラリの削除は PR からは行えません（削除要請 Issue をご利用ください）")
+                reject_errors.append(f"`{folder_rel}`: 既存ライブラリの削除は PR からは行えません（削除要請 Issue をご利用ください） / Deleting libraries via PR is not allowed; please open a removal issue")
                 continue
 
     total_bytes = 0

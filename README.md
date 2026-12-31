@@ -1,12 +1,16 @@
 # NihiPerfCAD Community Library
 
+🌐 **Languages**: **日本語** | [English](README.en.md) | [简体中文](README.zh-CN.md)
+
 ユニバーサル基板 CAD アプリ **[NihiPerfCAD](https://github.com/nihinihikun/NihiPerfCAD)** のための，コミュニティ投稿（サードパーティ製）基板・部品ライブラリリポジトリです．
 
-- **Web カタログ＆1 クリック個別 ZIP ダウンロード**: https://nihinihikun.github.io/NihiPerfCAD-Community-Library/ （Public 公開後に自動稼働）
+- **Web カタログ＆1 クリック個別 ZIP ダウンロード**: https://nihinihikun.github.io/NihiPerfCAD-Community-Library/ （Public 公開後に自動稼働・多言語対応）
 - **アプリ本体**: https://github.com/nihinihikun/NihiPerfCAD
 - **機械可読カタログ JSON**: `https://nihinihikun.github.io/NihiPerfCAD-Community-Library/catalog.json`
 
-> **English**: Community-contributed perfboard (`board/`) and component (`component/`) library repository for **[NihiPerfCAD](https://github.com/nihinihikun/NihiPerfCAD)**. Pull Requests are automatically validated and merged via GitHub Actions, and individual `.zip` downloads with SVG previews are published to the web catalog.
+> **For International Contributors**: Read **[README.en.md](README.en.md)** and **[CONTRIBUTING.en.md](CONTRIBUTING.en.md)** (English) or **[README.zh-CN.md](README.zh-CN.md)** / **[CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)** (简体中文). Pull Requests are automatically validated and merged via GitHub Actions!
+>
+> ※ 日本語・英語以外の言語ドキュメントには翻訳上の不自然な表現が含まれる場合があります．仕様の正本は日本語版・英語版を参照してください．
 
 ---
 

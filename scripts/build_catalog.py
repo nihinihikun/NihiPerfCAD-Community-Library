@@ -285,7 +285,12 @@ def make_zip_for_folder(folder_abs: Path, kind: str, rel_folder: str, zip_out: P
         f"1. Extract this ZIP and copy the `{folder_name}` folder into `{dest_hint}`.\n"
         f"2. Append this line to `{list_file}`:\n"
         f"   {list_line}\n"
-        f"3. Click 'Library -> Reload' in NihiPerfCAD.\n"
+        f"3. Click 'Library -> Reload' in NihiPerfCAD.\n\n"
+        f"[简体中文]\n"
+        f"1. 解压此 ZIP，将 `{folder_name}` 文件夹复制到 NihiPerfCAD 的 `{dest_hint}` 目录。\n"
+        f"2. 在 `{list_file}` 末尾追加以下一行：\n"
+        f"   {list_line}\n"
+        f"3. 在 NihiPerfCAD 中点击菜单「库 -> 重新加载」即可使用。\n"
     )
 
     with zipfile.ZipFile(zip_out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
@@ -300,7 +305,7 @@ def make_zip_for_folder(folder_abs: Path, kind: str, rel_folder: str, zip_out: P
 def build_html(catalog: dict[str, Any]) -> str:
     data_json = json.dumps(catalog, ensure_ascii=False).replace("</", "<\\/")
     return f"""<!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -312,15 +317,25 @@ def build_html(catalog: dict[str, Any]) -> str:
     }}
     * {{ box-sizing: border-box; }}
     body {{
-      margin: 0; font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans JP", sans-serif;
+      margin: 0; font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans JP", "Noto Sans SC", sans-serif;
       background: var(--bg); color: var(--text); line-height: 1.5;
     }}
     header {{
       background: linear-gradient(135deg, #0f172a 0%, #172554 100%);
-      border-bottom: 1px solid var(--border); padding: 28px 20px;
+      border-bottom: 1px solid var(--border); padding: 24px 20px 28px;
     }}
     .wrap {{ max-width: 1200px; margin: 0 auto; }}
-    h1 {{ margin: 0 0 8px; font-size: 1.8rem; }}
+    .head-row {{
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+      margin-bottom: 8px;
+    }}
+    h1 {{ margin: 0; font-size: 1.8rem; }}
+    .lang-switch {{ display: flex; gap: 6px; }}
+    .lang-switch button {{
+      background: #1e293b; color: var(--muted); border: 1px solid var(--border);
+      border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: 0.82rem; font-weight: 600;
+    }}
+    .lang-switch button.active {{ background: var(--accent); color: #0f172a; border-color: var(--accent); }}
     .sub {{ color: var(--muted); margin: 0 0 14px; font-size: 0.95rem; }}
     .top-links a {{
       display: inline-block; margin-right: 10px; margin-bottom: 6px; padding: 6px 12px;
@@ -383,12 +398,19 @@ def build_html(catalog: dict[str, Any]) -> str:
 <body>
   <header>
     <div class="wrap">
-      <h1>NihiPerfCAD Community Library</h1>
-      <p class="sub">コミュニティ投稿のユニバーサル基板・電子部品ライブラリを 1 個ずつ ZIP ダウンロードできます． / 1-click individual ZIP downloads for community-contributed NihiPerfCAD libraries.</p>
+      <div class="head-row">
+        <h1>NihiPerfCAD Community Library</h1>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button id="lang-ja" onclick="setLang('ja')">日本語</button>
+          <button id="lang-en" onclick="setLang('en')">English</button>
+          <button id="lang-zh" onclick="setLang('zh')">简体中文</button>
+        </div>
+      </div>
+      <p id="sub" class="sub"></p>
       <div class="top-links">
-        <a href="{APP_REPO_URL}" target="_blank" rel="noopener">NihiPerfCAD 本体</a>
-        <a href="{REPO_URL}" target="_blank" rel="noopener">GitHub リポジトリ</a>
-        <a href="{REPO_URL}/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">ライブラリを投稿する (PR)</a>
+        <a id="lnk-app" href="{APP_REPO_URL}" target="_blank" rel="noopener"></a>
+        <a id="lnk-repo" href="{REPO_URL}" target="_blank" rel="noopener"></a>
+        <a id="lnk-contrib" href="{REPO_URL}/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"></a>
         <a href="catalog.json" target="_blank" rel="noopener">catalog.json</a>
       </div>
     </div>
@@ -397,32 +419,149 @@ def build_html(catalog: dict[str, Any]) -> str:
   <main class="wrap" style="padding: 0 20px;">
     <div class="controls">
       <div class="tabs">
-        <button id="tab-all" class="active" onclick="setKind('all')">すべて</button>
-        <button id="tab-component" onclick="setKind('component')">部品</button>
-        <button id="tab-board" onclick="setKind('board')">基板</button>
+        <button id="tab-all" class="active" onclick="setKind('all')"></button>
+        <button id="tab-component" onclick="setKind('component')"></button>
+        <button id="tab-board" onclick="setKind('board')"></button>
       </div>
-      <input id="q" type="search" placeholder="キーワード検索（部品名・日本語名・ID・作者・型番...）" oninput="render()" />
-      <select id="cat" onchange="render()"><option value="">全カテゴリ</option></select>
+      <input id="q" type="search" oninput="render()" />
+      <select id="cat" onchange="render()"></select>
     </div>
     <div id="stats" class="stats"></div>
     <div id="grid" class="grid"></div>
   </main>
 
   <footer>
-    Generated automatically by GitHub Actions · Updated: <span id="updated"></span>
+    <span id="foot-label"></span> <span id="updated"></span>
   </footer>
 
   <script>
     const CATALOG = {data_json};
+    const REPO_URL = "{REPO_URL}";
+    const I18N = {{
+      ja: {{
+        htmlLang: 'ja',
+        sub: 'コミュニティ投稿のユニバーサル基板・電子部品ライブラリを 1 個ずつ ZIP ダウンロードできます．',
+        app: 'NihiPerfCAD 本体',
+        repo: 'GitHub リポジトリ',
+        contrib: 'ライブラリを投稿する (PR)',
+        contribUrl: REPO_URL + '/blob/main/CONTRIBUTING.md',
+        tabAll: 'すべて',
+        tabComp: '部品',
+        tabBoard: '基板',
+        searchPh: 'キーワード検索（部品名・日本語名・ID・作者・型番...）',
+        allCats: '全カテゴリ',
+        stats: (f, tot, c, b) => `表示: ${{f}} 件 / 登録合計: ${{tot}} 件（部品 ${{c}}・基板 ${{b}}）`,
+        emptyTitle: '該当するライブラリがありません',
+        emptyBody: (url) => `まだライブラリが登録されていないか，検索条件に一致する項目がありません．<br/><a href="${{url}}" style="color:#38bdf8;">CONTRIBUTING.md</a> に沿って最初のライブラリを PR 投稿してみてください！`,
+        boardBadge: '基板',
+        copyPath: 'パスコピー',
+        copyTitle: 'list.txt 追記行をコピー',
+        copied: 'コピー済',
+        footer: 'GitHub Actions により自動生成 · 更新:',
+      }},
+      en: {{
+        htmlLang: 'en',
+        sub: 'Browse and 1-click download individual ZIP packages of community-contributed NihiPerfCAD boards and components.',
+        app: 'NihiPerfCAD App',
+        repo: 'GitHub Repository',
+        contrib: 'Submit a Library (PR)',
+        contribUrl: REPO_URL + '/blob/main/CONTRIBUTING.en.md',
+        tabAll: 'All',
+        tabComp: 'Components',
+        tabBoard: 'Boards',
+        searchPh: 'Search by name, ID, category, author, footprint...',
+        allCats: 'All Categories',
+        stats: (f, tot, c, b) => `Showing ${{f}} of ${{tot}} libraries (${{c}} components · ${{b}} boards)`,
+        emptyTitle: 'No matching libraries found',
+        emptyBody: (url) => `No libraries are published yet, or none match your search.<br/>Follow <a href="${{url}}" style="color:#38bdf8;">CONTRIBUTING.en.md</a> to submit a Pull Request!`,
+        boardBadge: 'Board',
+        copyPath: 'Copy Path',
+        copyTitle: 'Copy relative path for list.txt',
+        copied: 'Copied',
+        footer: 'Generated automatically by GitHub Actions · Updated:',
+      }},
+      zh: {{
+        htmlLang: 'zh-CN',
+        sub: '按需浏览并一键单独下载社区贡献的 NihiPerfCAD 洞洞板与电子元件库 ZIP 包。',
+        app: 'NihiPerfCAD 主程序',
+        repo: 'GitHub 仓库',
+        contrib: '贡献元件/电路板库 (PR)',
+        contribUrl: REPO_URL + '/blob/main/CONTRIBUTING.zh-CN.md',
+        tabAll: '全部',
+        tabComp: '元件',
+        tabBoard: '电路板',
+        searchPh: '关键词搜索（名称、ID、分类、作者、封装...）',
+        allCats: '全部分类',
+        stats: (f, tot, c, b) => `显示 ${{f}} / 共 ${{tot}} 个库（元件 ${{c}} · 电路板 ${{b}}）`,
+        emptyTitle: '未找到匹配的库',
+        emptyBody: (url) => `尚未收录库文件，或没有符合搜索条件的条目。<br/>欢迎按照 <a href="${{url}}" style="color:#38bdf8;">CONTRIBUTING.zh-CN.md</a> 提交第一个 PR！`,
+        boardBadge: '电路板',
+        copyPath: '复制路径',
+        copyTitle: '复制用于 list.txt 的相对路径',
+        copied: '已复制',
+        footer: '由 GitHub Actions 自动生成 · 更新时间:',
+      }},
+    }};
+
+    function detectInitialLang() {{
+      try {{
+        const saved = localStorage.getItem('nihiperfcad_catalog_lang');
+        if (saved && I18N[saved]) return saved;
+      }} catch {{}}
+      const nav = (navigator.language || 'en').toLowerCase();
+      if (nav.startsWith('ja')) return 'ja';
+      if (nav.startsWith('zh')) return 'zh';
+      return 'en';
+    }}
+
+    let currentLang = detectInitialLang();
     let currentKind = 'all';
 
     document.getElementById('updated').textContent = CATALOG.generated_at;
     const catSel = document.getElementById('cat');
     const cats = [...new Set(CATALOG.items.map(i => i.category).filter(Boolean))].sort();
-    for (const c of cats) {{
-      const opt = document.createElement('option');
-      opt.value = c; opt.textContent = c;
-      catSel.appendChild(opt);
+
+    function populateCategories() {{
+      const prev = catSel.value;
+      catSel.innerHTML = '';
+      const optAll = document.createElement('option');
+      optAll.value = '';
+      optAll.textContent = I18N[currentLang].allCats;
+      catSel.appendChild(optAll);
+      for (const c of cats) {{
+        const opt = document.createElement('option');
+        opt.value = c; opt.textContent = c;
+        catSel.appendChild(opt);
+      }}
+      catSel.value = prev;
+    }}
+
+    function applyStaticI18n() {{
+      const t = I18N[currentLang];
+      document.documentElement.lang = t.htmlLang;
+      document.getElementById('sub').textContent = t.sub;
+      document.getElementById('lnk-app').textContent = t.app;
+      document.getElementById('lnk-repo').textContent = t.repo;
+      const contribEl = document.getElementById('lnk-contrib');
+      contribEl.textContent = t.contrib;
+      contribEl.href = t.contribUrl;
+      document.getElementById('tab-all').textContent = t.tabAll;
+      document.getElementById('tab-component').textContent = t.tabComp;
+      document.getElementById('tab-board').textContent = t.tabBoard;
+      document.getElementById('q').placeholder = t.searchPh;
+      document.getElementById('foot-label').textContent = t.footer;
+      for (const l of ['ja', 'en', 'zh']) {{
+        document.getElementById('lang-' + l).classList.toggle('active', l === currentLang);
+      }}
+      populateCategories();
+    }}
+
+    function setLang(l) {{
+      if (!I18N[l]) return;
+      currentLang = l;
+      try {{ localStorage.setItem('nihiperfcad_catalog_lang', l); }} catch {{}}
+      applyStaticI18n();
+      render();
     }}
 
     function setKind(k) {{
@@ -437,34 +576,58 @@ def build_html(catalog: dict[str, Any]) -> str:
       return String(s || '').replace(/[&<>"']/g, m => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}})[m]);
     }}
 
+    function pickLocalized(base, map) {{
+      if (!map || typeof map !== 'object') return base || '';
+      if (currentLang === 'ja' && map.ja) return map.ja !== base ? `${{base}} / ${{map.ja}}` : base;
+      if (currentLang === 'zh') {{
+        const zh = map['zh-CN'] || map['zh-Hans'] || map.zh;
+        if (zh) return zh !== base ? `${{base}} / ${{zh}}` : base;
+      }}
+      if (currentLang === 'en' && map.en) return map.en;
+      return base || '';
+    }}
+
+    function pickDesc(base, map) {{
+      if (map && typeof map === 'object') {{
+        if (currentLang === 'ja' && map.ja) return map.ja;
+        if (currentLang === 'zh' && (map['zh-CN'] || map.zh)) return map['zh-CN'] || map.zh;
+        if (currentLang === 'en' && map.en) return map.en;
+      }}
+      return base || '—';
+    }}
+
     function copyLine(btn, text) {{
       navigator.clipboard.writeText(text).then(() => {{
         const orig = btn.textContent;
-        btn.textContent = 'コピー済';
+        btn.textContent = I18N[currentLang].copied;
         setTimeout(() => btn.textContent = orig, 1400);
       }});
     }}
 
     function render() {{
+      const t = I18N[currentLang];
       const q = document.getElementById('q').value.trim().toLowerCase();
       const cat = document.getElementById('cat').value;
       const filtered = CATALOG.items.filter(it => {{
         if (currentKind !== 'all' && it.kind !== currentKind) return false;
         if (cat && it.category !== cat) return false;
         if (!q) return true;
-        const hay = [it.id, it.name, it.name_ja, it.category, it.description, it.author, ...(it.kicad_footprints || [])].join(' ').toLowerCase();
+        const i18nVals = [
+          ...Object.values(it.name_i18n || {{}}),
+          ...Object.values(it.description_i18n || {{}}),
+        ];
+        const hay = [it.id, it.name, it.name_ja, it.category, it.description, it.author, ...i18nVals, ...(it.kicad_footprints || [])].join(' ').toLowerCase();
         return hay.includes(q);
       }});
 
       document.getElementById('stats').textContent =
-        `表示: ${{filtered.length}} 件 / 登録合計: ${{CATALOG.items.length}} 件（部品 ${{CATALOG.component_count}}・基板 ${{CATALOG.board_count}}）`;
+        t.stats(filtered.length, CATALOG.items.length, CATALOG.component_count, CATALOG.board_count);
 
       const grid = document.getElementById('grid');
       if (filtered.length === 0) {{
         grid.innerHTML = `<div class="empty" style="grid-column: 1 / -1;">
-          <p style="font-size:1.05rem; color:#f1f5f9; margin-top:0;">該当するライブラリがありません</p>
-          <p>まだライブラリが登録されていないか，検索条件に一致する項目がありません．<br/>
-          <a href="{REPO_URL}/blob/main/CONTRIBUTING.md" style="color:#38bdf8;">CONTRIBUTING.md</a> に沿って最初のライブラリを PR 投稿してみてください！</p>
+          <p style="font-size:1.05rem; color:#f1f5f9; margin-top:0;">${{t.emptyTitle}}</p>
+          <p>${{t.emptyBody(t.contribUrl)}}</p>
         </div>`;
         return;
       }}
@@ -473,25 +636,26 @@ def build_html(catalog: dict[str, Any]) -> str:
         <article class="card">
           <div class="preview"><img src="${{esc(it.preview_svg)}}" alt="${{esc(it.name)}}" loading="lazy"/></div>
           <div class="body">
-            <div class="title">${{esc(it.name_ja ? `${{it.name}} / ${{it.name_ja}}` : it.name)}}</div>
+            <div class="title">${{esc(pickLocalized(it.name, it.name_i18n))}}</div>
             <div class="id-line">${{esc(it.id)}}</div>
-            <div class="desc">${{esc(it.description || '—')}}</div>
+            <div class="desc">${{esc(pickDesc(it.description, it.description_i18n))}}</div>
             <div class="badges">
-              <span class="badge">${{it.kind === 'board' ? '基板' : esc(it.category)}}</span>
+              <span class="badge">${{it.kind === 'board' ? t.boardBadge : esc(it.category)}}</span>
               <span class="badge">${{esc(it.spec_badge)}}</span>
               <span class="badge">@${{esc(it.author)}}</span>
               <span class="badge">${{esc(it.license)}}</span>
             </div>
             <div class="actions">
               <a class="btn-dl" href="${{esc(it.zip_path)}}" download>⬇ ZIP (${{(it.zip_bytes / 1024).toFixed(1)}} KB)</a>
-              <button class="btn-copy" title="list.txt 追記行をコピー" onclick="copyLine(this, '${{esc(it.list_entry)}}')">パスコピー</button>
-              <a class="btn-src" href="{REPO_URL}/tree/main/${{esc(it.folder)}}" target="_blank" rel="noopener">GitHub</a>
+              <button class="btn-copy" title="${{esc(t.copyTitle)}}" onclick="copyLine(this, '${{esc(it.list_entry)}}')">${{esc(t.copyPath)}}</button>
+              <a class="btn-src" href="${{REPO_URL}}/tree/main/${{esc(it.folder)}}" target="_blank" rel="noopener">GitHub</a>
             </div>
           </div>
         </article>
       `).join('');
     }}
 
+    applyStaticI18n();
     render();
   </script>
 </body>
@@ -547,8 +711,10 @@ def build_catalog(repo_root: Path, out_dir: Path) -> None:
                     "id": bid,
                     "name": str(data.get("name") or bid),
                     "name_ja": str((data.get("name_i18n") or {}).get("ja") or ""),
+                    "name_i18n": dict(data.get("name_i18n") or {}),
                     "category": board_cat_labels.get(cat_dir.name, f"Boards / {cat_dir.name}"),
                     "description": str(data.get("description") or ""),
+                    "description_i18n": dict(data.get("description_i18n") or {}),
                     "author": author,
                     "license": lic,
                     "folder": rel,
@@ -594,8 +760,10 @@ def build_catalog(repo_root: Path, out_dir: Path) -> None:
                     "id": cid,
                     "name": str(data.get("name") or cid),
                     "name_ja": str((data.get("name_i18n") or {}).get("ja") or ""),
+                    "name_i18n": dict(data.get("name_i18n") or {}),
                     "category": str(data.get("category") or cat_dir.name),
                     "description": str(data.get("description") or ""),
+                    "description_i18n": dict(data.get("description_i18n") or {}),
                     "author": author,
                     "license": lic,
                     "folder": rel,

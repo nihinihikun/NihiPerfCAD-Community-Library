@@ -1,9 +1,11 @@
 # 投稿ガイドライン / Contributing Guidelines
 
+🌐 **Languages**: **日本語** | [English](CONTRIBUTING.en.md) | [简体中文](CONTRIBUTING.zh-CN.md)
+
 **NihiPerfCAD Community Library** への基板・部品ライブラリの投稿を歓迎します．  
 本リポジトリでは **GitHub Actions による完全自動審査・自動マージ** を行っており，ルールを満たした PR は管理者レビュー待ちなしで自動的にマージされ，数分以内に個別 ZIP ＆ Web カタログへ公開されます．
 
-> **English summary**: Fork this repository, add your folder under one of the predefined category directories (`board/<board_category>/<board_id>/` or `component/<component_category>/<component_id>/`) with `author` and an allowed SPDX `license` in the TOML, and open a Pull Request. Avoid adding duplicate part-number variants of generic packages already covered by standard/existing libraries (e.g. IRF510 vs IRF520 in the same TO-220 package). Do **not** commit `.zip` files or `*_list.txt`.
+> **For International Contributors**: Full guides are available in **[English (CONTRIBUTING.en.md)](CONTRIBUTING.en.md)** and **[简体中文 (CONTRIBUTING.zh-CN.md)](CONTRIBUTING.zh-CN.md)**.
 
 ---
 
