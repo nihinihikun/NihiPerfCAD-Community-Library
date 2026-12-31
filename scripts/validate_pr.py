@@ -3,7 +3,8 @@
 NihiPerfCAD Community Library PR Validator (Zero external dependencies, Python 3.11+).
 
 Always run from the trusted `main` branch checkout against the PR checkout directory.
-Never executes any file from the PR.
+Never executes any file from the PR. Optionally delegates an extra real-parser + 2D/3D check
+to the official released `nihiperfcad-cli validate-library` binary when `--cli-bin` is provided.
 """
 
 from __future__ import annotations
@@ -11,8 +12,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
+import math
 import re
+import struct
 import subprocess
 import sys
 import tomllib
@@ -90,17 +92,33 @@ ALLOWED_COMPONENT_CATEGORIES = {
 }
 
 ALLOWED_GRAPHIC_KINDS = {"rect", "circle", "line", "polyline", "text"}
+ALLOWED_SIDES = {"top", "bottom"}
+
+WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
+SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SAFE_AUTHOR_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 SAFE_REF_PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,7}$")
 DANGEROUS_SVG_RE = re.compile(
     r"(?i)<\s*script\b|javascript\s*:|\bon[a-z]+\s*=|<\s*foreignobject\b|<\s*iframe\b"
 )
+DANGEROUS_WRL_RE = re.compile(
+    r"(?i)\bScript\s*\{|javascript\s*:|vrmlscript\s*:|https?://|ftp://"
+)
+DANGEROUS_MD_RE = re.compile(r"(?i)<\s*script\b|javascript\s*:|<\s*iframe\b")
+UNSAFE_META_TEXT_RE = re.compile(r"[\r\n<>]|!\[|https?://", re.IGNORECASE)
 
 MAX_FILE_BYTES = 2 * 1024 * 1024       # 2 MB per file
 MAX_PR_TOTAL_BYTES = 10 * 1024 * 1024  # 10 MB per PR
 MAX_FOLDERS_PER_PR = 5
 MAX_FILES_PER_FOLDER = 20
+MAX_INNER_DEPTH = 2
+MAX_PNG_DIM = 2048
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 EXEC_MAGICS = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"PK\x03\x04")
@@ -112,7 +130,7 @@ EXEC_MAGICS = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xce", b"\x
 
 def run_git(repo: Path, args: list[str]) -> str:
     p = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-c", "core.quotepath=false", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -121,6 +139,29 @@ def run_git(repo: Path, args: list[str]) -> str:
     if p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {p.stderr.strip()}")
     return p.stdout
+
+
+def safe_msg_val(val: Any, max_len: int = 80) -> str:
+    """Sanitize untrusted values before embedding in backticked error/warning messages."""
+    s = re.sub(r"[\r\n\t]+", " ", str(val))
+    s = s.replace("`", "'").replace("<", "&lt;").replace(">", "&gt;")
+    if len(s) > max_len:
+        s = s[:max_len] + "..."
+    return s
+
+
+def get_git_tree_modes(repo: Path, ref: str) -> dict[str, str]:
+    """Returns map of posix_path -> git mode (e.g. '100644', '100755', '120000', '160000')."""
+    out = run_git(repo, ["ls-tree", "-r", ref])
+    modes: dict[str, str] = {}
+    for line in out.splitlines():
+        if "\t" not in line:
+            continue
+        meta, path = line.split("\t", 1)
+        parts = meta.split()
+        if parts:
+            modes[path.strip()] = parts[0]
+    return modes
 
 
 def parse_library_path(rel_path: str) -> tuple[str, str, str, str] | None:
@@ -155,21 +196,19 @@ def load_official_snapshot() -> dict[str, Any]:
     }
 
 
+def is_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
 def is_rgba(val: Any) -> bool:
-    return (
-        isinstance(val, list)
-        and len(val) == 4
-        and all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255 for v in val)
-    )
+    return isinstance(val, list) and len(val) == 4 and all(is_int(v) and 0 <= v <= 255 for v in val)
 
 
 def is_coord(val: Any) -> bool:
     return (
         isinstance(val, dict)
-        and isinstance(val.get("x"), int)
-        and not isinstance(val.get("x"), bool)
-        and isinstance(val.get("y"), int)
-        and not isinstance(val.get("y"), bool)
+        and is_int(val.get("x"))
+        and is_int(val.get("y"))
         and abs(val["x"]) <= 2_000_000
         and abs(val["y"]) <= 2_000_000
     )
@@ -186,8 +225,47 @@ def extract_author_license(data: dict[str, Any]) -> tuple[str, str]:
     return author, lic
 
 
+def validate_safe_meta_text(
+    rel_toml: str,
+    field: str,
+    val: Any,
+    max_len: int,
+    required: bool,
+    fix_errors: list[str],
+) -> str:
+    if val is None:
+        if required:
+            fix_errors.append(f"`{rel_toml}`: 必須項目 `{field}` が未設定です")
+        return ""
+    if not isinstance(val, str):
+        fix_errors.append(f"`{rel_toml}`: `{field}` は文字列で指定してください")
+        return ""
+    s = val.strip()
+    if required and not s:
+        fix_errors.append(f"`{rel_toml}`: 必須項目 `{field}` が空です")
+        return ""
+    if len(s) > max_len:
+        fix_errors.append(f"`{rel_toml}`: `{field}` が長すぎます（上限 {max_len} 文字，現在 {len(s)} 文字）")
+    if UNSAFE_META_TEXT_RE.search(s):
+        fix_errors.append(
+            f"`{rel_toml}`: `{field}` に改行・HTML タグ (`<` `>`)・Markdown 画像記法・URL は使用できません"
+        )
+    return s
+
+
+def validate_i18n_map(rel_toml: str, field: str, val: Any, max_len: int, fix_errors: list[str]) -> None:
+    if val is None:
+        return
+    if not isinstance(val, dict):
+        fix_errors.append(f"`{rel_toml}`: `[{field}]` は文字列のキー・値テーブルで指定してください")
+        return
+    for lang_k, text_v in val.items():
+        if not isinstance(lang_k, str) or not re.match(r"^[A-Za-z]{2}(?:-[A-Za-z]{2,4})?$", lang_k):
+            fix_errors.append(f"`{rel_toml}`: `{field}` の言語コード `{lang_k}` が不正です（例: `ja`, `en`, `zh-CN`）")
+        validate_safe_meta_text(rel_toml, f"{field}.{lang_k}", text_v, max_len, False, fix_errors)
+
+
 def component_geometry_hash(data: dict[str, Any]) -> str:
-    """Normalized pin-relative geometry + rough outline hash for duplicate detection."""
     parametric = data.get("parametric")
     if isinstance(parametric, dict):
         payload = f"param:{parametric.get('kind')}:{parametric.get('pitch_um', 2540)}:{parametric.get('allow_dual_row', True)}"
@@ -247,18 +325,51 @@ def board_geometry_hash(data: dict[str, Any]) -> str:
 # File & Schema Validators
 # =============================================================================
 
+def check_inner_filename(rel_path: str, inner_rel: str, reject_errors: list[str], fix_errors: list[str]) -> None:
+    segs = inner_rel.split("/")
+    if len(segs) > MAX_INNER_DEPTH:
+        fix_errors.append(
+            f"`{rel_path}`: フォルダ内の階層が深すぎます（最大 {MAX_INNER_DEPTH} 階層まで）"
+        )
+    for seg in segs:
+        if seg in ("", ".", ".."):
+            reject_errors.append(f"`{rel_path}`: 不正なパスセグメント `{seg}` が含まれています")
+            return
+        if not SAFE_FILENAME_RE.match(seg):
+            fix_errors.append(
+                f"`{safe_msg_val(rel_path)}`: ファイル名 `{safe_msg_val(seg)}` は英数字・`.`・`_`・`-` のみを使用してください（スペース・記号・非ASCII禁止）"
+            )
+        stem = seg.split(".", 1)[0].upper()
+        if stem in WINDOWS_RESERVED_NAMES:
+            fix_errors.append(
+                f"`{safe_msg_val(rel_path)}`: `{safe_msg_val(seg)}` は Windows 予約デバイス名のため使用できません"
+            )
+
+
 def check_file_safety(
     repo_root: Path,
     rel_path: str,
+    inner_rel: str,
+    git_modes: dict[str, str] | None,
     reject_errors: list[str],
     fix_errors: list[str],
 ) -> int:
+    check_inner_filename(rel_path, inner_rel, reject_errors, fix_errors)
+
+    if git_modes is not None and rel_path in git_modes:
+        mode = git_modes[rel_path]
+        if mode != "100644":
+            reject_errors.append(
+                f"`{rel_path}`: 許可されない Git ファイルモード `{mode}` です（実行権限 `100755`・シンボリックリンク `120000`・サブモジュール `160000` は禁止）"
+            )
+            return 0
+
     full = repo_root / rel_path
     if full.is_symlink():
-        reject_errors.append(f"`{rel_path}`: シンボリックリンクは禁止されています / Symlinks are not allowed.")
+        reject_errors.append(f"`{rel_path}`: シンボリックリンクは禁止されています")
         return 0
     if not full.is_file():
-        fix_errors.append(f"`{rel_path}`: ファイルが存在しません / File not found.")
+        fix_errors.append(f"`{rel_path}`: ファイルが存在しません")
         return 0
 
     ext = full.suffix.lower()
@@ -276,8 +387,14 @@ def check_file_safety(
 
     raw = full.read_bytes()
     if ext == ".png":
-        if not raw.startswith(PNG_MAGIC):
-            reject_errors.append(f"`{rel_path}`: PNG ヘッダが不正です（バイナリ偽装の可能性）")
+        if not raw.startswith(PNG_MAGIC) or len(raw) < 24 or raw[12:16] != b"IHDR":
+            reject_errors.append(f"`{rel_path}`: PNG ヘッダ（IHDR）が不正です（バイナリ偽装の可能性）")
+            return size
+        w, h = struct.unpack(">II", raw[16:24])
+        if w == 0 or h == 0 or w > MAX_PNG_DIM or h > MAX_PNG_DIM:
+            reject_errors.append(
+                f"`{rel_path}`: PNG 解像度（{w}x{h}）が許容上限（{MAX_PNG_DIM}x{MAX_PNG_DIM}）を超えています"
+            )
     else:
         for magic in EXEC_MAGICS:
             if raw.startswith(magic):
@@ -295,12 +412,46 @@ def check_file_safety(
             reject_errors.append(
                 f"`{rel_path}`: SVG 内にスクリプトまたはイベントハンドラ属性が含まれています（セキュリティ禁止事項）"
             )
+        elif ext == ".wrl" and DANGEROUS_WRL_RE.search(text):
+            reject_errors.append(
+                f"`{rel_path}`: VRML (.wrl) 内に Script ノードまたは外部 URL 参照が含まれています（セキュリティ禁止事項）"
+            )
+        elif ext == ".md" and DANGEROUS_MD_RE.search(text):
+            reject_errors.append(
+                f"`{rel_path}`: Markdown 内に `<script>` または危険なスキームが含まれています"
+            )
     return size
+
+
+def validate_author_and_license(
+    rel_toml: str,
+    data: dict[str, Any],
+    pr_author: str,
+    is_maintainer: bool,
+    fix_errors: list[str],
+) -> tuple[str, str]:
+    author, lic = extract_author_license(data)
+    if not author:
+        fix_errors.append(f"`{rel_toml}`: 作者名 `author` を記載してください（例: `author = \"{pr_author or 'your-github-id'}\"`）")
+    elif not SAFE_AUTHOR_RE.match(author):
+        fix_errors.append(f"`{rel_toml}`: `author`（`{safe_msg_val(author)}`）は有効な GitHub ユーザー名形式にしてください")
+    elif pr_author and not is_maintainer and author.lower() != pr_author.lower():
+        fix_errors.append(
+            f"`{rel_toml}`: `author`（`{safe_msg_val(author)}`）は PR 作成者の GitHub ID（`{safe_msg_val(pr_author)}`）と一致させてください（なりすまし防止）"
+        )
+
+    if lic not in ALLOWED_LICENSES:
+        fix_errors.append(
+            f"`{rel_toml}`: 許可されたライセンス識別子 `license` を記載してください（現在: `{safe_msg_val(lic) or '(未設定)'}` / 許可: {', '.join(sorted(ALLOWED_LICENSES))}）"
+        )
+    return author, lic
 
 
 def validate_board_toml(
     folder_rel: str,
     folder_abs: Path,
+    pr_author: str,
+    is_maintainer: bool,
     fix_errors: list[str],
     warnings: list[str],
 ) -> dict[str, Any] | None:
@@ -326,17 +477,13 @@ def validate_board_toml(
     elif bid != expected_id:
         fix_errors.append(f"`{rel_toml}`: `id`（`{bid}`）はフォルダ名（`{expected_id}`）と一致させてください")
 
-    name = str(data.get("name") or "").strip()
-    if not name:
-        fix_errors.append(f"`{rel_toml}`: 必須項目 `name` が空です")
-
-    author, lic = extract_author_license(data)
-    if not author:
-        fix_errors.append(f"`{rel_toml}`: 作者名 `author` を記載してください（例: `author = \"your-github-id\"`）")
-    if lic not in ALLOWED_LICENSES:
-        fix_errors.append(
-            f"`{rel_toml}`: 許可されたライセンス識別子 `license` を記載してください（現在: `{lic or '(未設定)'}` / 許可: {', '.join(sorted(ALLOWED_LICENSES))}）"
-        )
+    validate_safe_meta_text(rel_toml, "name", data.get("name"), 80, True, fix_errors)
+    validate_safe_meta_text(rel_toml, "description", data.get("description"), 300, False, fix_errors)
+    validate_safe_meta_text(rel_toml, "manufacturer", data.get("manufacturer"), 64, False, fix_errors)
+    validate_safe_meta_text(rel_toml, "part_number", data.get("part_number"), 64, False, fix_errors)
+    validate_i18n_map(rel_toml, "name_i18n", data.get("name_i18n"), 80, fix_errors)
+    validate_i18n_map(rel_toml, "description_i18n", data.get("description_i18n"), 300, fix_errors)
+    validate_author_and_license(rel_toml, data, pr_author, is_maintainer, fix_errors)
 
     btype = data.get("board_type", "double_sided_pth")
     if btype not in ALLOWED_BOARD_TYPES:
@@ -344,13 +491,14 @@ def validate_board_toml(
 
     for k in ("pitch_x_um", "pitch_y_um"):
         v = data.get(k, 2540)
-        if not isinstance(v, int) or isinstance(v, bool) or not (500 <= v <= 20000):
+        if not is_int(v) or not (500 <= v <= 20000):
             fix_errors.append(f"`{rel_toml}`: `{k}` は 500〜20000 の整数 (µm) で指定してください")
 
     if "board_color" in data and not is_rgba(data["board_color"]):
         fix_errors.append(f"`{rel_toml}`: `board_color` は `[R, G, B, A]`（0〜255の整数4要素）で指定してください")
 
     outline = data.get("outline")
+    outline_bounds: tuple[int, int, int, int] | None = None
     if not isinstance(outline, dict):
         fix_errors.append(f"`{rel_toml}`: `[outline]` セクションが必須です")
     else:
@@ -358,15 +506,32 @@ def validate_board_toml(
         if shape == "rect":
             w = outline.get("width_um")
             h = outline.get("height_um")
-            if not (isinstance(w, int) and 2000 <= w <= 1_000_000 and isinstance(h, int) and 2000 <= h <= 1_000_000):
+            cr = outline.get("corner_radius_um", 0)
+            if not (is_int(w) and 2000 <= w <= 1_000_000 and is_int(h) and 2000 <= h <= 1_000_000):
                 fix_errors.append(f"`{rel_toml}`: `outline.width_um` / `height_um` は 2000〜1000000 (µm) の整数が必要です")
+            else:
+                outline_bounds = (0, 0, w, h)
+            if not (is_int(cr) and 0 <= cr <= 100_000):
+                fix_errors.append(f"`{rel_toml}`: `outline.corner_radius_um` が不正です")
         elif shape == "circle":
-            if not (is_coord(outline.get("center")) and isinstance(outline.get("diameter_um"), int) and 2000 <= outline["diameter_um"] <= 1_000_000):
+            d = outline.get("diameter_um")
+            c = outline.get("center")
+            if not (is_coord(c) and is_int(d) and 2000 <= d <= 1_000_000):
                 fix_errors.append(f"`{rel_toml}`: 円形 `outline` には `center` と妥当な `diameter_um` が必要です")
+            else:
+                r = d // 2
+                outline_bounds = (c["x"] - r, c["y"] - r, c["x"] + r, c["y"] + r)
         elif shape == "polygon":
             pts = outline.get("points")
             if not (isinstance(pts, list) and len(pts) >= 3 and all(is_coord(p) for p in pts)):
                 fix_errors.append(f"`{rel_toml}`: 多角形 `outline` には 3 点以上の `points` が必要です")
+            else:
+                outline_bounds = (
+                    min(p["x"] for p in pts),
+                    min(p["y"] for p in pts),
+                    max(p["x"] for p in pts),
+                    max(p["y"] for p in pts),
+                )
         else:
             fix_errors.append(f"`{rel_toml}`: `outline.shape` は `rect`, `circle`, `polygon` のいずれかにしてください")
 
@@ -381,17 +546,75 @@ def validate_board_toml(
             if not isinstance(g, dict):
                 fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}]` がテーブルではありません")
                 continue
+            for ck in ("origin_x_um", "origin_y_um"):
+                if not is_int(g.get(ck)):
+                    fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}].{ck}` は整数 (µm) が必須です")
             cols = g.get("cols", 0)
             rows = g.get("rows", 0)
-            if not (isinstance(cols, int) and 1 <= cols <= 200 and isinstance(rows, int) and 1 <= rows <= 200):
+            if not (is_int(cols) and 1 <= cols <= 200 and is_int(rows) and 1 <= rows <= 200):
                 fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}]` の `cols`/`rows` は 1〜200 の整数にしてください")
+            for pk in ("pitch_x_um", "pitch_y_um"):
+                pv = g.get(pk, 2540)
+                if not (is_int(pv) and 500 <= pv <= 20000):
+                    fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}].{pk}` が不正です")
             hd = g.get("hole_diameter_um", 900)
             pd = g.get("pad_diameter_um", 1800)
-            if not (isinstance(hd, int) and 100 <= hd <= 10000 and isinstance(pd, int) and pd >= hd and pd <= 15000):
+            if not (is_int(hd) and 100 <= hd <= 10000 and is_int(pd) and pd >= hd and pd <= 15000):
                 fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}]` のドリル径・ランド径が不正です")
+            if "clip_to_outline" in g and not isinstance(g["clip_to_outline"], bool):
+                fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}].clip_to_outline` は真偽値で指定してください")
+            if "clip_margin_um" in g and not (is_int(g["clip_margin_um"]) and 0 <= g["clip_margin_um"] <= 50000):
+                fix_errors.append(f"`{rel_toml}`: `hole_grids[{gi}].clip_margin_um` が不正です")
+
         for hi, h in enumerate(holes):
             if not isinstance(h, dict) or not is_coord(h.get("pos")):
                 fix_errors.append(f"`{rel_toml}`: `holes[{hi}]` に有効な `pos` がありません")
+                continue
+            hd = h.get("hole_diameter_um", 900)
+            pd = h.get("pad_diameter_um", 1800)
+            if not (is_int(hd) and 100 <= hd <= 10000 and is_int(pd) and pd >= hd and pd <= 15000):
+                fix_errors.append(f"`{rel_toml}`: `holes[{hi}]` のドリル径・ランド径が不正です")
+            if "label" in h and not isinstance(h["label"], str):
+                fix_errors.append(f"`{rel_toml}`: `holes[{hi}].label` は文字列で指定してください")
+
+    # mounting_holes validation
+    mholes = data.get("mounting_holes", [])
+    if not isinstance(mholes, list):
+        fix_errors.append(f"`{rel_toml}`: `mounting_holes` は配列で指定してください")
+    else:
+        for mi, mh in enumerate(mholes):
+            if not isinstance(mh, dict) or not is_coord(mh.get("pos")):
+                fix_errors.append(f"`{rel_toml}`: `mounting_holes[{mi}]` に有効な `pos` がありません")
+                continue
+            md = mh.get("diameter_um")
+            if not (is_int(md) and 1000 <= md <= 30000):
+                fix_errors.append(f"`{rel_toml}`: `mounting_holes[{mi}].diameter_um` は 1000〜30000 (µm) の整数が必要です")
+            elif outline_bounds is not None:
+                bx0, by0, bx1, by1 = outline_bounds
+                px, py = mh["pos"]["x"], mh["pos"]["y"]
+                if not (bx0 <= px <= bx1 and by0 <= py <= by1):
+                    warnings.append(f"`{rel_toml}`: `mounting_holes[{mi}]` が基板外形 `outline` の外にあります")
+
+    # prewires validation
+    prewires = data.get("prewires", [])
+    if not isinstance(prewires, list):
+        fix_errors.append(f"`{rel_toml}`: `prewires` は配列で指定してください")
+    else:
+        for pwi, pw in enumerate(prewires):
+            if not isinstance(pw, dict):
+                fix_errors.append(f"`{rel_toml}`: `prewires[{pwi}]` がテーブルではありません")
+                continue
+            side = pw.get("side", "bottom")
+            if side not in ALLOWED_SIDES:
+                fix_errors.append(f"`{rel_toml}`: `prewires[{pwi}].side` は `top` または `bottom` にしてください（現在: `{side}`）")
+            pts = pw.get("points")
+            if not (isinstance(pts, list) and len(pts) >= 2 and all(is_coord(p) for p in pts)):
+                fix_errors.append(f"`{rel_toml}`: `prewires[{pwi}].points` は 2 点以上の座標配列が必要です")
+            wu = pw.get("width_um", 800)
+            if not (is_int(wu) and 100 <= wu <= 10000):
+                fix_errors.append(f"`{rel_toml}`: `prewires[{pwi}].width_um` は 100〜10000 (µm) の整数にしてください")
+            if "label" in pw and pw["label"] is not None and not isinstance(pw["label"], str):
+                fix_errors.append(f"`{rel_toml}`: `prewires[{pwi}].label` は文字列で指定してください")
 
     if not data.get("description"):
         warnings.append(f"`{rel_toml}`: `description` が未入力です（記載するとカタログで分かりやすくなります）")
@@ -402,6 +625,8 @@ def validate_board_toml(
 def validate_component_toml(
     folder_rel: str,
     folder_abs: Path,
+    pr_author: str,
+    is_maintainer: bool,
     fix_errors: list[str],
     warnings: list[str],
 ) -> dict[str, Any] | None:
@@ -430,14 +655,14 @@ def validate_component_toml(
             f"`{rel_toml}`: `id`（`{cid}`）はフォルダ構成 `<category>/<component_id>`（`{expected_id}`）と一致させてください"
         )
 
-    name = str(data.get("name") or "").strip()
-    if not name:
-        fix_errors.append(f"`{rel_toml}`: 必須項目 `name` が空です")
+    validate_safe_meta_text(rel_toml, "name", data.get("name"), 80, True, fix_errors)
+    validate_safe_meta_text(rel_toml, "description", data.get("description"), 300, False, fix_errors)
+    validate_safe_meta_text(rel_toml, "default_value", data.get("default_value"), 64, False, fix_errors)
+    validate_i18n_map(rel_toml, "name_i18n", data.get("name_i18n"), 80, fix_errors)
+    validate_i18n_map(rel_toml, "description_i18n", data.get("description_i18n"), 300, fix_errors)
 
-    category = str(data.get("category") or "").strip()
-    if not category:
-        fix_errors.append(f"`{rel_toml}`: 必須項目 `category` が空です")
-    elif category not in RECOMMENDED_CATEGORIES:
+    category = validate_safe_meta_text(rel_toml, "category", data.get("category"), 48, True, fix_errors)
+    if category and category not in RECOMMENDED_CATEGORIES:
         warnings.append(
             f"`{rel_toml}`: `category = \"{category}\"` は標準英語カテゴリ外です（標準カテゴリを使うと 8 言語へ自動翻訳されます: {', '.join(sorted(RECOMMENDED_CATEGORIES))}）"
         )
@@ -446,13 +671,27 @@ def validate_component_toml(
     if not SAFE_REF_PREFIX_RE.match(ref_prefix):
         fix_errors.append(f"`{rel_toml}`: `ref_prefix`（`{ref_prefix}`）は英字始まりの 1〜8 文字にしてください")
 
-    author, lic = extract_author_license(data)
-    if not author:
-        fix_errors.append(f"`{rel_toml}`: 作者名 `author` を記載してください（例: `author = \"your-github-id\"`）")
-    if lic not in ALLOWED_LICENSES:
-        fix_errors.append(
-            f"`{rel_toml}`: 許可されたライセンス識別子 `license` を記載してください（現在: `{lic or '(未設定)'}` / 許可: {', '.join(sorted(ALLOWED_LICENSES))}）"
-        )
+    validate_author_and_license(rel_toml, data, pr_author, is_maintainer, fix_errors)
+
+    for list_field in ("kicad_footprints", "kicad_symbols"):
+        if list_field in data:
+            lv = data[list_field]
+            if not isinstance(lv, list) or not all(isinstance(x, str) and len(x) <= 160 for x in lv):
+                fix_errors.append(f"`{rel_toml}`: `{list_field}` は文字列の配列で指定してください")
+
+    if "polarity_band_color" in data and data["polarity_band_color"] is not None:
+        if not is_rgba(data["polarity_band_color"]):
+            fix_errors.append(f"`{rel_toml}`: `polarity_band_color` は `[R, G, B, A]` で指定してください")
+
+    if "body_bounds" in data and data["body_bounds"] is not None:
+        bb = data["body_bounds"]
+        if not (
+            isinstance(bb, dict)
+            and all(is_int(bb.get(k)) for k in ("min_x", "min_y", "max_x", "max_y"))
+            and bb["min_x"] <= bb["max_x"]
+            and bb["min_y"] <= bb["max_y"]
+        ):
+            fix_errors.append(f"`{rel_toml}`: `body_bounds` は `{{ min_x, min_y, max_x, max_y }}`（整数・min <= max）で指定してください")
 
     parametric = data.get("parametric")
     variable_span = bool(data.get("variable_span", False))
@@ -468,17 +707,20 @@ def validate_component_toml(
             dr = parametric.get("default_rows", 1)
             dc = parametric.get("default_cols", 4)
             pp = parametric.get("pitch_um", 2540)
-            if not (isinstance(dr, int) and 1 <= dr <= 2):
+            if not (is_int(dr) and 1 <= dr <= 2):
                 fix_errors.append(f"`{rel_toml}`: `parametric.default_rows` は 1 または 2 にしてください")
-            if not (isinstance(dc, int) and 1 <= dc <= 40):
+            if not (is_int(dc) and 1 <= dc <= 40):
                 fix_errors.append(f"`{rel_toml}`: `parametric.default_cols` は 1〜40 にしてください")
-            if not (isinstance(pp, int) and 1000 <= pp <= 10000):
+            if not (is_int(pp) and 1000 <= pp <= 10000):
                 fix_errors.append(f"`{rel_toml}`: `parametric.pitch_um` は 1000〜10000 (µm) にしてください")
+            if "allow_dual_row" in parametric and not isinstance(parametric["allow_dual_row"], bool):
+                fix_errors.append(f"`{rel_toml}`: `parametric.allow_dual_row` は真偽値にしてください")
     else:
         if not isinstance(pins, list) or len(pins) == 0:
             fix_errors.append(f"`{rel_toml}`: `[[pins]]` を 1 本以上定義してください（または `[parametric]` を指定）")
         else:
             seen_nums: set[str] = set()
+            valid_pin_coords: list[tuple[str, int, int]] = []
             for pi, pin in enumerate(pins):
                 if not isinstance(pin, dict):
                     fix_errors.append(f"`{rel_toml}`: `pins[{pi}]` がテーブルではありません")
@@ -490,21 +732,45 @@ def validate_component_toml(
                     fix_errors.append(f"`{rel_toml}`: ピン番号 `{num}` が重複しています")
                 else:
                     seen_nums.add(num)
+                if "name" in pin and not isinstance(pin["name"], str):
+                    fix_errors.append(f"`{rel_toml}`: `pins[{pi}].name` は文字列で指定してください")
                 if not is_coord(pin.get("pos")):
                     fix_errors.append(f"`{rel_toml}`: `pins[{pi}].pos` が不正です（`{{ x = ..., y = ... }}`）")
+                else:
+                    px, py = pin["pos"]["x"], pin["pos"]["y"]
+                    for prev_num, ox, oy in valid_pin_coords:
+                        if math.hypot(px - ox, py - oy) < 100.0:
+                            fix_errors.append(
+                                f"`{rel_toml}`: ピン `{prev_num}` と `{num}` が同一座標 `({px}, {py})` に重複しています"
+                            )
+                    valid_pin_coords.append((num, px, py))
                 drill = pin.get("drill_um", 800)
                 pad = pin.get("pad_um", 1500)
-                if not (isinstance(drill, int) and 0 <= drill <= 10000):
+                if not (is_int(drill) and 0 <= drill <= 10000):
                     fix_errors.append(f"`{rel_toml}`: `pins[{pi}].drill_um` が不正です")
-                if not (isinstance(pad, int) and 0 <= pad <= 15000):
+                if not (is_int(pad) and 0 <= pad <= 15000):
                     fix_errors.append(f"`{rel_toml}`: `pins[{pi}].pad_um` が不正です")
+
+            # Off-grid warning for multi-pin fixed parts (2.54mm / 1.27mm / 2.00mm)
+            if len(valid_pin_coords) >= 2 and not variable_span:
+                _, x0, y0 = valid_pin_coords[0]
+                def fits_pitch(pitch: int) -> bool:
+                    return all(
+                        min((x - x0) % pitch, pitch - ((x - x0) % pitch)) <= 120
+                        and min((y - y0) % pitch, pitch - ((y - y0) % pitch)) <= 120
+                        for _, x, y in valid_pin_coords
+                    )
+                if not (fits_pitch(2540) or fits_pitch(1270) or fits_pitch(2000)):
+                    warnings.append(
+                        f"`{rel_toml}`: ピン相対座標が標準ピッチ（2.54mm / 1.27mm / 2.00mm）格子に乗っていません．ユニバーサル基板への実装ピッチに誤りがないかご確認ください．"
+                    )
 
         if variable_span:
             if not isinstance(pins, list) or len(pins) != 2:
                 fix_errors.append(f"`{rel_toml}`: `variable_span = true` の部品は `[[pins]]` をちょうど 2 本にしてください")
             ms = data.get("min_span_um", 2540)
             ds = data.get("default_span_um", 10160)
-            if not (isinstance(ms, int) and 1000 <= ms <= 100000 and isinstance(ds, int) and ds >= ms):
+            if not (is_int(ms) and 1000 <= ms <= 100000 and is_int(ds) and ds >= ms):
                 fix_errors.append(f"`{rel_toml}`: `min_span_um` / `default_span_um` の値が不正です")
             if "span_body_color" in data and not is_rgba(data["span_body_color"]):
                 fix_errors.append(f"`{rel_toml}`: `span_body_color` は `[R, G, B, A]` で指定してください")
@@ -524,10 +790,16 @@ def validate_component_toml(
             if gk == "rect":
                 if not (is_coord(g.get("min")) and is_coord(g.get("max"))):
                     fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (rect) には `min` / `max` が必要です")
+                else:
+                    mn, mx = g["min"], g["max"]
+                    if mn["x"] > mx["x"] or mn["y"] > mx["y"]:
+                        fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (rect) の `min` が `max` より大きくなっています")
+                    elif (mx["x"] - mn["x"]) > 500_000 or (mx["y"] - mn["y"]) > 500_000:
+                        fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (rect) のサイズが上限（500 mm）を超えています")
             elif gk == "circle":
                 r = g.get("radius_um")
-                if not (is_coord(g.get("center")) and isinstance(r, int) and 10 <= r <= 500_000):
-                    fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (circle) には `center` と正の `radius_um` が必要です")
+                if not (is_coord(g.get("center")) and is_int(r) and 10 <= r <= 250_000):
+                    fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (circle) には `center` と正の `radius_um`（<= 250mm）が必要です")
             elif gk == "line":
                 if not (is_coord(g.get("start")) and is_coord(g.get("end")) and is_rgba(g.get("stroke"))):
                     fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (line) には `start` / `end` / `stroke` が必要です")
@@ -536,8 +808,9 @@ def validate_component_toml(
                 if not (isinstance(pts, list) and len(pts) >= 2 and all(is_coord(p) for p in pts) and is_rgba(g.get("stroke"))):
                     fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (polyline) には 2 点以上の `points` と `stroke` が必要です")
             elif gk == "text":
-                if not (is_coord(g.get("pos")) and isinstance(g.get("text"), str) and is_rgba(g.get("color"))):
-                    fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (text) には `pos` / `text` / `color` が必要です")
+                sz = g.get("size_um", 1200)
+                if not (is_coord(g.get("pos")) and isinstance(g.get("text"), str) and is_rgba(g.get("color")) and is_int(sz) and 200 <= sz <= 50000):
+                    fix_errors.append(f"`{rel_toml}`: `graphics[{gi}]` (text) の `pos` / `text` / `color` / `size_um` が不正です")
             for ck in ("fill", "stroke", "color"):
                 if ck in g and g[ck] is not None and not is_rgba(g[ck]):
                     fix_errors.append(f"`{rel_toml}`: `graphics[{gi}].{ck}` は `[R, G, B, A]` で指定してください")
@@ -546,13 +819,73 @@ def validate_component_toml(
     if top_img is not None:
         if not isinstance(top_img, str) or ".." in top_img or top_img.startswith(("/", "\\")):
             fix_errors.append(f"`{rel_toml}`: `top_image_path` はフォルダ内の安全な相対パスにしてください")
-        elif not (folder_abs / top_img).is_file():
-            fix_errors.append(f"`{rel_toml}`: `top_image_path` で指定された画像 `{top_img}` がフォルダ内に存在しません")
+        else:
+            img_path = (folder_abs / top_img).resolve()
+            if not img_path.is_relative_to(folder_abs.resolve()):
+                fix_errors.append(f"`{rel_toml}`: `top_image_path` がフォルダ外を参照しています")
+            elif not img_path.is_file():
+                fix_errors.append(f"`{rel_toml}`: `top_image_path` で指定された画像 `{safe_msg_val(top_img)}` がフォルダ内に存在しません")
+            elif img_path.suffix.lower() != ".png":
+                fix_errors.append(f"`{rel_toml}`: `top_image_path` は `.png` ファイルを指定してください")
 
     if not data.get("description"):
         warnings.append(f"`{rel_toml}`: `description` が未入力です（記載するとカタログで分かりやすくなります）")
 
     return data
+
+
+# =============================================================================
+# Optional Official NihiPerfCAD CLI Cross-Check
+# =============================================================================
+
+def run_official_cli_check(
+    cli_bin: Path,
+    folder_paths: list[Path],
+    repo_root: Path,
+    fix_errors: list[str],
+    warnings: list[str],
+) -> bool:
+    if not folder_paths or not cli_bin.is_file():
+        return False
+    # Check whether this binary supports `validate-library`
+    probe = subprocess.run(
+        [str(cli_bin), "--help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    if "validate-library" not in (probe.stdout + probe.stderr):
+        warnings.append("公式 `nihiperfcad-cli` の現行リリースが `validate-library` 未対応のため，本体バイナリ実機照合をスキップしました．")
+        return False
+
+    p = subprocess.run(
+        [str(cli_bin), "validate-library", *[str(fp) for fp in folder_paths]],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    try:
+        rep = json.loads(p.stdout)
+    except Exception:
+        fix_errors.append(
+            f"[NihiPerfCAD本体検証] `nihiperfcad-cli validate-library` が予期せず失敗しました (exit={p.returncode}): {p.stderr.strip()[:300]}"
+        )
+        return True
+
+    for item in rep.get("checked", []):
+        if not item.get("ok", False):
+            rel = item.get("path", "")
+            try:
+                rel = Path(rel).resolve().relative_to(repo_root.resolve()).as_posix()
+            except Exception:
+                pass
+            for err in item.get("errors", []):
+                fix_errors.append(f"[NihiPerfCAD本体検証] `{rel}`: {err}")
+    return True
 
 
 # =============================================================================
@@ -654,6 +987,7 @@ def validate_pr(
     pr_author: str,
     head_sha: str,
     maintainers: set[str],
+    cli_bin: Path | None = None,
 ) -> dict[str, Any]:
     reject_errors: list[str] = []
     fix_errors: list[str] = []
@@ -661,6 +995,7 @@ def validate_pr(
     validated_items: list[dict[str, str]] = []
 
     is_maintainer = pr_author.lower() in maintainers
+    git_modes = get_git_tree_modes(repo_root, head_ref)
 
     diff_out = run_git(repo_root, ["diff", "--name-status", "--no-renames", f"{base_ref}..{head_ref}"])
     changed_entries: list[tuple[str, str]] = []
@@ -677,18 +1012,25 @@ def validate_pr(
 
     touched_folders: dict[str, tuple[str, list[tuple[str, str]]]] = {}
     for status, rel_path in changed_entries:
+        # Check git mode even before path validation (blocks submodules/symlinks anywhere)
+        if status != "D" and rel_path in git_modes and git_modes[rel_path] != "100644" and not is_maintainer:
+            reject_errors.append(
+                f"`{safe_msg_val(rel_path)}`: 許可されない Git ファイルモード `{git_modes[rel_path]}` が検出されました（実行権限・シンボリックリンク・サブモジュール禁止）"
+            )
+            continue
+
         parsed = parse_library_path(rel_path)
         if parsed is None:
             norm = rel_path.replace("\\", "/")
             if norm.startswith(("board/", "component/")):
                 if not is_maintainer:
                     fix_errors.append(
-                        f"`{rel_path}`: パス階層またはフォルダ名が不正です．"
+                        f"`{safe_msg_val(rel_path)}`: パス階層またはフォルダ名が不正です．"
                         f"`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`（英小文字・数字・`_`・`-` のみ）に配置してください"
                     )
             elif not is_maintainer:
                 reject_errors.append(
-                    f"`{rel_path}`: 許可されたパス（`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`）以外の変更は禁止されています"
+                    f"`{safe_msg_val(rel_path)}`: 許可されたパス（`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`）以外の変更は禁止されています"
                 )
             continue
         kind, cat_slug, folder_rel, _inner = parsed
@@ -704,7 +1046,6 @@ def validate_pr(
             continue
         touched_folders.setdefault(folder_rel, (kind, []))[1].append((status, rel_path))
 
-    # Maintainer infrastructure-only PR (no library folders touched) -> manual review
     if is_maintainer and not touched_folders and changed_entries:
         return {
             "pr_number": pr_number,
@@ -715,6 +1056,7 @@ def validate_pr(
             "fix_errors": [],
             "warnings": ["メンテナーによるインフラ・ドキュメント変更のため自動マージをスキップしました．"],
             "validated_items": [],
+            "official_cli_checked": False,
         }
 
     if len(touched_folders) > MAX_FOLDERS_PER_PR and not is_maintainer:
@@ -722,7 +1064,6 @@ def validate_pr(
             f"1 つの PR で追加・変更できるライブラリフォルダは最大 {MAX_FOLDERS_PER_PR} 件までです（現在: {len(touched_folders)} 件）"
         )
 
-    # Check ownership for existing folders & disallow unauthorized modifications/deletions
     for folder_rel, (kind, files) in sorted(touched_folders.items()):
         toml_rel = f"{folder_rel}/{'board.toml' if kind == 'board' else 'component.toml'}"
         base_toml = get_base_file_toml(repo_root, base_ref, toml_rel)
@@ -737,12 +1078,12 @@ def validate_pr(
                 reject_errors.append(f"`{folder_rel}`: 既存ライブラリの削除は PR からは行えません（削除要請 Issue をご利用ください）")
                 continue
 
-    # Check all files inside touched folders
     total_bytes = 0
     existing_index = scan_existing_libraries(repo_root, set(touched_folders.keys()))
     official = load_official_snapshot()
     seen_pr_board_ids: set[str] = set()
     seen_pr_comp_ids: set[str] = set()
+    cli_check_dirs: list[Path] = []
 
     for folder_rel, (kind, _files) in sorted(touched_folders.items()):
         folder_abs = repo_root / folder_rel
@@ -758,10 +1099,13 @@ def validate_pr(
 
         for fp in all_files:
             rel_f = fp.relative_to(repo_root).as_posix()
-            total_bytes += check_file_safety(repo_root, rel_f, reject_errors, fix_errors)
+            inner_rel = fp.relative_to(folder_abs).as_posix()
+            total_bytes += check_file_safety(repo_root, rel_f, inner_rel, git_modes, reject_errors, fix_errors)
+
+        cli_check_dirs.append(folder_abs)
 
         if kind == "board":
-            data = validate_board_toml(folder_rel, folder_abs, fix_errors, warnings)
+            data = validate_board_toml(folder_rel, folder_abs, pr_author, is_maintainer, fix_errors, warnings)
             if data is not None:
                 bid = str(data.get("id") or "").strip()
                 bname = str(data.get("name") or "").strip()
@@ -794,7 +1138,7 @@ def validate_pr(
                     {"kind": "board", "folder": folder_rel, "id": bid, "name": bname, "author": author, "license": lic}
                 )
         else:
-            data = validate_component_toml(folder_rel, folder_abs, fix_errors, warnings)
+            data = validate_component_toml(folder_rel, folder_abs, pr_author, is_maintainer, fix_errors, warnings)
             if data is not None:
                 cid = str(data.get("id") or "").strip()
                 cname = str(data.get("name") or "").strip()
@@ -834,6 +1178,10 @@ def validate_pr(
             f"PR 全体のファイルサイズ合計が上限（{MAX_PR_TOTAL_BYTES // (1024 * 1024)} MB）を超えています（{total_bytes / (1024 * 1024):.2f} MB）"
         )
 
+    official_cli_checked = False
+    if cli_bin is not None and not reject_errors and cli_check_dirs:
+        official_cli_checked = run_official_cli_check(cli_bin, cli_check_dirs, repo_root, fix_errors, warnings)
+
     if reject_errors:
         decision = "reject_close"
     elif fix_errors:
@@ -850,14 +1198,16 @@ def validate_pr(
         "fix_errors": fix_errors,
         "warnings": warnings,
         "validated_items": validated_items,
+        "official_cli_checked": official_cli_checked,
     }
 
 
-def validate_all_in_repo(repo_root: Path) -> int:
+def validate_all_in_repo(repo_root: Path, cli_bin: Path | None = None) -> int:
     reject_errors: list[str] = []
     fix_errors: list[str] = []
     warnings: list[str] = []
     count = 0
+    cli_dirs: list[Path] = []
 
     for kind, base_dir in [("board", repo_root / "board"), ("component", repo_root / "component")]:
         if not base_dir.is_dir():
@@ -876,12 +1226,23 @@ def validate_all_in_repo(repo_root: Path) -> int:
         for folder_abs in folders:
             folder_rel = folder_abs.relative_to(repo_root).as_posix()
             for fp in sorted(p for p in folder_abs.rglob("*") if p.is_file() or p.is_symlink()):
-                check_file_safety(repo_root, fp.relative_to(repo_root).as_posix(), reject_errors, fix_errors)
+                check_file_safety(
+                    repo_root,
+                    fp.relative_to(repo_root).as_posix(),
+                    fp.relative_to(folder_abs).as_posix(),
+                    None,
+                    reject_errors,
+                    fix_errors,
+                )
             if kind == "board":
-                validate_board_toml(folder_rel, folder_abs, fix_errors, warnings)
+                validate_board_toml(folder_rel, folder_abs, "", True, fix_errors, warnings)
             else:
-                validate_component_toml(folder_rel, folder_abs, fix_errors, warnings)
+                validate_component_toml(folder_rel, folder_abs, "", True, fix_errors, warnings)
+            cli_dirs.append(folder_abs)
             count += 1
+
+    if cli_bin is not None and not reject_errors and cli_dirs:
+        run_official_cli_check(cli_bin, cli_dirs, repo_root, fix_errors, warnings)
 
     print(f"Checked {count} library folder(s): reject={len(reject_errors)}, errors={len(fix_errors)}, warnings={len(warnings)}")
     for e in reject_errors:
@@ -894,6 +1255,10 @@ def validate_all_in_repo(repo_root: Path) -> int:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description="Validate NihiPerfCAD Community Library PR")
     ap.add_argument("--repo-root", type=Path, required=True)
     ap.add_argument("--check-all", action="store_true", help="Validate all existing library folders in repo")
@@ -903,11 +1268,12 @@ def main() -> int:
     ap.add_argument("--pr-author", default="")
     ap.add_argument("--head-sha", default="")
     ap.add_argument("--maintainers", default="nihinihikun")
+    ap.add_argument("--cli-bin", type=Path, default=None, help="Optional official nihiperfcad-cli binary for real-parser + 2D/3D check")
     ap.add_argument("--output", type=Path, default=None)
     args = ap.parse_args()
 
     if args.check_all:
-        return validate_all_in_repo(args.repo_root.resolve())
+        return validate_all_in_repo(args.repo_root.resolve(), cli_bin=args.cli_bin)
 
     maintainers = {m.strip().lower() for m in args.maintainers.split(",") if m.strip()}
     result = validate_pr(
@@ -918,6 +1284,7 @@ def main() -> int:
         pr_author=args.pr_author,
         head_sha=args.head_sha,
         maintainers=maintainers,
+        cli_bin=args.cli_bin,
     )
 
     out_json = json.dumps(result, ensure_ascii=False, indent=2)

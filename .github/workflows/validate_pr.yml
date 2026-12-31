@@ -26,7 +26,42 @@ jobs:
           sparse-checkout: |
             scripts
 
-      # 2. Checkout PR commit as pure data (with history to compute exact diff vs base)
+      # 2. Fetch official released `nihiperfcad-cli` (Linux x64) for real-parser & 2D/3D check
+      - name: Download official nihiperfcad-cli binary (best-effort)
+        id: fetch_cli
+        continue-on-error: true
+        run: |
+          mkdir -p official_cli
+          python3 - <<'PY'
+          import json, os, tarfile, urllib.request, stat
+          req = urllib.request.Request(
+              "https://api.github.com/repos/nihinihikun/NihiPerfCAD/releases/latest",
+              headers={"Accept": "application/vnd.github+json", "User-Agent": "NihiPerfCAD-Community-CI"},
+          )
+          with urllib.request.urlopen(req, timeout=20) as r:
+              rel = json.loads(r.read().decode("utf-8"))
+          asset = next(
+              (a for a in rel.get("assets", []) if "linux-x64" in a["name"].lower() and a["name"].endswith(".tar.gz")),
+              None,
+          )
+          if not asset:
+              print("No linux-x64 tar.gz asset found in latest release; skipping CLI fetch.")
+              raise SystemExit(0)
+          tgz = "official_cli/release.tar.gz"
+          urllib.request.urlretrieve(asset["browser_download_url"], tgz)
+          with tarfile.open(tgz, "r:gz") as tf:
+              for m in tf.getmembers():
+                  if m.isfile() and os.path.basename(m.name) == "nihiperfcad-cli":
+                      f = tf.extractfile(m)
+                      out = "official_cli/nihiperfcad-cli"
+                      with open(out, "wb") as dst:
+                          dst.write(f.read())
+                      os.chmod(out, os.stat(out).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                      print("Extracted official nihiperfcad-cli from", rel.get("tag_name"))
+                      break
+          PY
+
+      # 3. Checkout PR commit as pure data (with history to compute exact diff vs base)
       - name: Checkout PR repository
         uses: actions/checkout@v4
         with:
@@ -43,6 +78,10 @@ jobs:
         id: validate
         continue-on-error: true
         run: |
+          CLI_ARGS=()
+          if [[ -x "official_cli/nihiperfcad-cli" ]]; then
+            CLI_ARGS=(--cli-bin "official_cli/nihiperfcad-cli")
+          fi
           python3 trusted_main/scripts/validate_pr.py \
             --repo-root pr_repo \
             --base-ref "${{ github.event.pull_request.base.sha }}" \
@@ -51,6 +90,7 @@ jobs:
             --pr-author "${{ github.event.pull_request.user.login }}" \
             --head-sha "${{ github.event.pull_request.head.sha }}" \
             --maintainers "${{ github.repository_owner }}" \
+            "${CLI_ARGS[@]}" \
             --output validation-result.json
 
       - name: Upload validation result artifact

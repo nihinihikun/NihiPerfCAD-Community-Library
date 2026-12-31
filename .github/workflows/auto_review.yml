@@ -78,6 +78,23 @@ jobs:
               return;
             }
 
+            // Sanitize untrusted metadata before rendering in Markdown comments
+            function escMd(s) {
+              return String(s || '')
+                .replace(/[\r\n]+/g, ' ')
+                .replace(/[<>`*_~[\]()]/g, ch => '\\' + ch)
+                .slice(0, 200);
+            }
+
+            // Sanitize validator messages (keeps backticks/formatting from trusted script, strips raw HTML tags)
+            function escLine(s) {
+              return String(s || '')
+                .replace(/[\r\n]+/g, ' ')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .slice(0, 500);
+            }
+
             async function ensureLabel(name, color, description) {
               try {
                 await github.rest.issues.getLabel({ owner, repo, name });
@@ -95,11 +112,15 @@ jobs:
             }
 
             const itemsMd = (result.validated_items || [])
-              .map(it => `- \`${it.folder}\` — **${it.name}** (\`${it.id}\`, author: \`${it.author}\`, license: \`${it.license}\`)`)
+              .map(it => `- \`${escMd(it.folder)}\` — **${escMd(it.name)}** (\`${escMd(it.id)}\`, author: \`${escMd(it.author)}\`, license: \`${escMd(it.license)}\`)`)
               .join('\n');
 
             const warningsMd = (result.warnings || []).length > 0
-              ? `\n### ⚠️ 注意事項 / Warnings\n${result.warnings.map(w => `- ${w}`).join('\n')}\n`
+              ? `\n### ⚠️ 注意事項 / Warnings\n${result.warnings.map(w => `- ${escLine(w)}`).join('\n')}\n`
+              : '';
+
+            const cliNote = result.official_cli_checked
+              ? '\n- NihiPerfCAD 本体 CLI (`validate-library`: 正規パーサ＋2D/3D実機検証): **合格**'
               : '';
 
             if (result.decision === 'skip_maintainer_infra') {
@@ -118,8 +139,8 @@ jobs:
                 'セキュリティまたはリポジトリ運用ポリシー上の禁止事項が検出されたため，この PR を自動でクローズしました．',
                 '',
                 '### 違反内容 / Violations',
-                ...(result.reject_errors || []).map(e => `- ${e}`),
-                ...(result.fix_errors || []).map(e => `- ${e}`),
+                ...(result.reject_errors || []).map(e => `- ${escLine(e)}`),
+                ...(result.fix_errors || []).map(e => `- ${escLine(e)}`),
                 '',
                 '投稿ルールについては [CONTRIBUTING.md](https://github.com/' + owner + '/' + repo + '/blob/main/CONTRIBUTING.md) をご確認ください．',
               ].join('\n');
@@ -139,7 +160,7 @@ jobs:
                 '以下の項目を修正して同じブランチへ再 push していただくと，自動で再検証されます．',
                 '',
                 '### 修正が必要な項目 / Errors',
-                ...(result.fix_errors || []).map(e => `- ${e}`),
+                ...(result.fix_errors || []).map(e => `- ${escLine(e)}`),
                 warningsMd,
                 'フォーマット仕様の詳細は [CONTRIBUTING.md](https://github.com/' + owner + '/' + repo + '/blob/main/CONTRIBUTING.md) をご確認ください．',
               ].join('\n');
@@ -163,7 +184,7 @@ jobs:
               const body = [
                 '## ✅ 自動審査に合格しました！ / Automated Validation Passed',
                 '',
-                'すべてのフォーマット・セキュリティ・重複チェックに合格しました．自動的に Approve および Squash Merge を実行します．',
+                'すべてのフォーマット・セキュリティ・重複チェックに合格しました．自動的に Approve および Squash Merge を実行します．' + cliNote,
                 '',
                 '### 検証済みライブラリ / Validated Libraries',
                 itemsMd || '- (none)',
