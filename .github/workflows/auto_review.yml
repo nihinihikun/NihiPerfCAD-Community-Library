@@ -1,0 +1,201 @@
+name: Auto Review & Merge Library PR
+
+on:
+  workflow_run:
+    workflows: ["Validate Library PR"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  auto_review:
+    name: Process Validation Result
+    runs-on: ubuntu-24.04
+    if: github.event.workflow_run.event == 'pull_request'
+    steps:
+      - name: Download validation result artifact
+        uses: actions/github-script@v7
+        id: fetch_result
+        with:
+          script: |
+            const fs = require('fs');
+            const cp = require('child_process');
+            const runId = context.payload.workflow_run.id;
+            const { data: artifacts } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: runId,
+            });
+            const target = artifacts.artifacts.find(a => a.name === 'pr-validation-result');
+            if (!target) {
+              core.setFailed('Validation artifact pr-validation-result not found.');
+              return;
+            }
+            const dl = await github.rest.actions.downloadArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: target.id,
+              archive_format: 'zip',
+            });
+            fs.writeFileSync('artifact.zip', Buffer.from(dl.data));
+            cp.execFileSync('unzip', ['-o', 'artifact.zip', '-d', 'artifact_dir']);
+            const raw = fs.readFileSync('artifact_dir/validation-result.json', 'utf8');
+            core.setOutput('result_json', raw);
+
+      - name: Apply automated review, labels, merge or close
+        uses: actions/github-script@v7
+        env:
+          RESULT_JSON: ${{ steps.fetch_result.outputs.result_json }}
+        with:
+          script: |
+            const result = JSON.parse(process.env.RESULT_JSON);
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const prNumber = Number(result.pr_number);
+
+            if (!prNumber || prNumber <= 0) {
+              core.setFailed('Invalid PR number in validation result.');
+              return;
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+
+            if (pr.state !== 'open') {
+              core.info(`PR #${prNumber} is already ${pr.state}. Skipping.`);
+              return;
+            }
+
+            // Guard against TOCTOU (new commits pushed after validation ran)
+            if (pr.head.sha !== result.head_sha) {
+              core.info(`HEAD SHA changed (${result.head_sha} -> ${pr.head.sha}). Skipping stale run.`);
+              return;
+            }
+
+            async function ensureLabel(name, color, description) {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name });
+              } catch {
+                try {
+                  await github.rest.issues.createLabel({ owner, repo, name, color, description });
+                } catch {}
+              }
+            }
+
+            async function removeLabelSafe(name) {
+              try {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name });
+              } catch {}
+            }
+
+            const itemsMd = (result.validated_items || [])
+              .map(it => `- \`${it.folder}\` — **${it.name}** (\`${it.id}\`, author: \`${it.author}\`, license: \`${it.license}\`)`)
+              .join('\n');
+
+            const warningsMd = (result.warnings || []).length > 0
+              ? `\n### ⚠️ 注意事項 / Warnings\n${result.warnings.map(w => `- ${w}`).join('\n')}\n`
+              : '';
+
+            if (result.decision === 'skip_maintainer_infra') {
+              core.info('Maintainer infrastructure PR; skipping auto-merge.');
+              return;
+            }
+
+            if (result.decision === 'reject_close') {
+              await ensureLabel('rejected', 'b60205', 'Rejected by automated security/policy check');
+              await removeLabelSafe('needs-fix');
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['rejected'] });
+
+              const body = [
+                '## ❌ 自動審査リジェクト（クローズ） / Automatically Rejected',
+                '',
+                'セキュリティまたはリポジトリ運用ポリシー上の禁止事項が検出されたため，この PR を自動でクローズしました．',
+                '',
+                '### 違反内容 / Violations',
+                ...(result.reject_errors || []).map(e => `- ${e}`),
+                ...(result.fix_errors || []).map(e => `- ${e}`),
+                '',
+                '投稿ルールについては [CONTRIBUTING.md](https://github.com/' + owner + '/' + repo + '/blob/main/CONTRIBUTING.md) をご確認ください．',
+              ].join('\n');
+
+              await github.rest.issues.createComment({ owner, repo, issue_number: prNumber, body });
+              await github.rest.pulls.update({ owner, repo, pull_number: prNumber, state: 'closed' });
+              return;
+            }
+
+            if (result.decision === 'request_changes') {
+              await ensureLabel('needs-fix', 'd93f0b', 'Validation issues need to be fixed');
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['needs-fix'] });
+
+              const body = [
+                '## 🛠 自動審査：修正が必要です / Changes Requested',
+                '',
+                '以下の項目を修正して同じブランチへ再 push していただくと，自動で再検証されます．',
+                '',
+                '### 修正が必要な項目 / Errors',
+                ...(result.fix_errors || []).map(e => `- ${e}`),
+                warningsMd,
+                'フォーマット仕様の詳細は [CONTRIBUTING.md](https://github.com/' + owner + '/' + repo + '/blob/main/CONTRIBUTING.md) をご確認ください．',
+              ].join('\n');
+
+              await github.rest.pulls.createReview({
+                owner,
+                repo,
+                pull_number: prNumber,
+                commit_id: result.head_sha,
+                event: 'REQUEST_CHANGES',
+                body,
+              });
+              return;
+            }
+
+            if (result.decision === 'approve') {
+              await ensureLabel('auto-approved', '0e8a16', 'Passed automated library validation');
+              await removeLabelSafe('needs-fix');
+              await github.rest.issues.addLabels({ owner, repo, issue_number: prNumber, labels: ['auto-approved'] });
+
+              const body = [
+                '## ✅ 自動審査に合格しました！ / Automated Validation Passed',
+                '',
+                'すべてのフォーマット・セキュリティ・重複チェックに合格しました．自動的に Approve および Squash Merge を実行します．',
+                '',
+                '### 検証済みライブラリ / Validated Libraries',
+                itemsMd || '- (none)',
+                warningsMd,
+                'マージ後，個別 ZIP ダウンロードおよび Web カタログへ数分以内に自動反映されます．ご投稿ありがとうございます！',
+              ].join('\n');
+
+              await github.rest.pulls.createReview({
+                owner,
+                repo,
+                pull_number: prNumber,
+                commit_id: result.head_sha,
+                event: 'APPROVE',
+                body,
+              });
+
+              try {
+                await github.rest.pulls.merge({
+                  owner,
+                  repo,
+                  pull_number: prNumber,
+                  sha: result.head_sha,
+                  merge_method: 'squash',
+                  commit_title: `${pr.title} (#${prNumber})`,
+                });
+              } catch (err) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  body: `自動 Approve は完了しましたが，自動マージ時にエラーが発生しました（コンフリクトまたはリポジトリ設定をご確認ください）:\n\`\`\`\n${err.message}\n\`\`\``,
+                });
+                throw err;
+              }
+            }

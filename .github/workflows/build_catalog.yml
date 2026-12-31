@@ -1,0 +1,47 @@
+name: Build Individual ZIPs & Web Catalog
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Catalog & Individual ZIPs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify all existing libraries
+        run: python3 scripts/validate_pr.py --repo-root . --check-all
+
+      - name: Generate individual ZIPs, SVG previews, catalog.json & index.html
+        run: python3 scripts/build_catalog.py --repo-root . --out-dir _site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    # Private リポジトリの準備中はスキップし，Public 化後に自動で GitHub Pages へ公開する
+    if: github.event.repository.private == false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

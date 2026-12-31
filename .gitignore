@@ -1,0 +1,8 @@
+_site/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+validation-result.json
+artifact.zip
+artifact_dir/

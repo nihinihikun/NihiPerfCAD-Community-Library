@@ -1,0 +1,69 @@
+name: Validate Library PR
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate_pr:
+    name: Validate PR (Read-Only)
+    runs-on: ubuntu-24.04
+    steps:
+      # 1. Checkout trusted `main` branch scripts (never run scripts from untrusted PR)
+      - name: Checkout trusted validator from main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: trusted_main
+          sparse-checkout: |
+            scripts
+
+      # 2. Checkout PR commit as pure data (with history to compute exact diff vs base)
+      - name: Checkout PR repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr_repo
+          fetch-depth: 0
+
+      - name: Fetch PR base SHA
+        working-directory: pr_repo
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+
+      - name: Run trusted validator script
+        id: validate
+        continue-on-error: true
+        run: |
+          python3 trusted_main/scripts/validate_pr.py \
+            --repo-root pr_repo \
+            --base-ref "${{ github.event.pull_request.base.sha }}" \
+            --head-ref "${{ github.event.pull_request.head.sha }}" \
+            --pr-number "${{ github.event.pull_request.number }}" \
+            --pr-author "${{ github.event.pull_request.user.login }}" \
+            --head-sha "${{ github.event.pull_request.head.sha }}" \
+            --maintainers "${{ github.repository_owner }}" \
+            --output validation-result.json
+
+      - name: Upload validation result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-validation-result
+          path: validation-result.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Enforce validation outcome
+        if: steps.validate.outcome != 'success'
+        run: |
+          echo "PR validation failed. See validation-result.json and automated PR review comment."
+          exit 1
