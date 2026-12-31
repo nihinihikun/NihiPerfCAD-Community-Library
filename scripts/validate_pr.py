@@ -65,6 +65,30 @@ ALLOWED_BOARD_TYPES = {
     "double_sided_non_pth",
 }
 
+ALLOWED_BOARD_CATEGORIES = {
+    "akizuki",
+    "sunhayato",
+    "commercial",
+    "custom",
+}
+
+ALLOWED_COMPONENT_CATEGORIES = {
+    "resistor",
+    "capacitor",
+    "diode",
+    "inductor",
+    "transistor",
+    "ic",
+    "connector",
+    "switch",
+    "dcdc",
+    "mcu_board",
+    "sensor",
+    "display",
+    "module",
+    "other",
+}
+
 ALLOWED_GRAPHIC_KINDS = {"rect", "circle", "line", "polyline", "text"}
 
 SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
@@ -99,27 +123,36 @@ def run_git(repo: Path, args: list[str]) -> str:
     return p.stdout
 
 
-def parse_library_path(rel_path: str) -> tuple[str, str, str] | None:
+def parse_library_path(rel_path: str) -> tuple[str, str, str, str] | None:
     """
-    Returns (kind, folder_rel_path, inner_rel_path) if rel_path is inside
-    `board/<board_id>/...` or `component/<category>/<component_id>/...`, else None.
+    Returns (kind, category_slug, folder_rel_path, inner_rel_path) if rel_path is inside
+    `board/<board_cat>/<board_id>/...` or `component/<comp_cat>/<component_id>/...`, else None.
     """
     norm = rel_path.replace("\\", "/")
     parts = norm.split("/")
     if any(part in ("", ".", "..") for part in parts):
         return None
-    if parts[0] == "board" and len(parts) >= 3:
-        board_id = parts[1]
-        if not SAFE_SLUG_RE.match(board_id):
-            return None
-        return ("board", f"board/{board_id}", "/".join(parts[2:]))
-    if parts[0] == "component" and len(parts) >= 4:
+    if parts[0] in ("board", "component") and len(parts) >= 4:
+        kind = parts[0]
         cat_slug = parts[1]
-        comp_id = parts[2]
-        if not SAFE_SLUG_RE.match(cat_slug) or not SAFE_SLUG_RE.match(comp_id):
+        item_id = parts[2]
+        if not SAFE_SLUG_RE.match(cat_slug) or not SAFE_SLUG_RE.match(item_id):
             return None
-        return ("component", f"component/{cat_slug}/{comp_id}", "/".join(parts[3:]))
+        return (kind, cat_slug, f"{kind}/{cat_slug}/{item_id}", "/".join(parts[3:]))
     return None
+
+
+def load_official_snapshot() -> dict[str, Any]:
+    snap_path = Path(__file__).resolve().parent / "official_catalog_ids.json"
+    if not snap_path.is_file():
+        return {"board_ids": set(), "board_geom": {}, "component_ids": set(), "component_geom": {}}
+    raw = json.loads(snap_path.read_text(encoding="utf-8"))
+    return {
+        "board_ids": {s.lower() for s in raw.get("board_ids", [])},
+        "board_geom": raw.get("board_geom", {}),
+        "component_ids": {s.lower() for s in raw.get("component_ids", [])},
+        "component_geom": raw.get("component_geom", {}),
+    }
 
 
 def is_rgba(val: Any) -> bool:
@@ -286,7 +319,7 @@ def validate_board_toml(
     if sv != 1:
         fix_errors.append(f"`{rel_toml}`: `schema_version` は `1` である必要があります（現在: `{sv}`）")
 
-    expected_id = folder_rel.split("/", 1)[1]
+    expected_id = folder_rel.split("/")[2]
     bid = str(data.get("id") or "").strip()
     if not bid:
         fix_errors.append(f"`{rel_toml}`: 必須項目 `id` が空です")
@@ -537,28 +570,31 @@ def scan_existing_libraries(repo_root: Path, exclude_folders: set[str]) -> dict[
     }
     board_dir = repo_root / "board"
     if board_dir.is_dir():
-        for child in sorted(board_dir.iterdir()):
-            if not child.is_dir():
+        for cat in sorted(board_dir.iterdir()):
+            if not cat.is_dir():
                 continue
-            rel = f"board/{child.name}"
-            if rel in exclude_folders:
-                continue
-            tp = child / "board.toml"
-            if not tp.is_file():
-                continue
-            try:
-                d = tomllib.loads(tp.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            bid = str(d.get("id") or "").strip().lower()
-            bname = str(d.get("name") or "").strip().lower()
-            gh = board_geometry_hash(d)
-            if bid:
-                index["board_ids"][bid] = rel
-            if bname:
-                index["board_names"][bname] = rel
-            if gh:
-                index["board_geom"].setdefault(gh, []).append(rel)
+            for child in sorted(cat.iterdir()):
+                if not child.is_dir():
+                    continue
+                rel = f"board/{cat.name}/{child.name}"
+                if rel in exclude_folders:
+                    continue
+                tp = child / "board.toml"
+                if not tp.is_file():
+                    continue
+                try:
+                    d = tomllib.loads(tp.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                bid = str(d.get("id") or "").strip().lower()
+                bname = str(d.get("name") or "").strip().lower()
+                gh = board_geometry_hash(d)
+                if bid:
+                    index["board_ids"][bid] = rel
+                if bname:
+                    index["board_names"][bname] = rel
+                if gh:
+                    index["board_geom"].setdefault(gh, []).append(rel)
 
     comp_dir = repo_root / "component"
     if comp_dir.is_dir():
@@ -643,13 +679,30 @@ def validate_pr(
     for status, rel_path in changed_entries:
         parsed = parse_library_path(rel_path)
         if parsed is None:
-            if not is_maintainer:
+            norm = rel_path.replace("\\", "/")
+            if norm.startswith(("board/", "component/")):
+                if not is_maintainer:
+                    fix_errors.append(
+                        f"`{rel_path}`: パス階層またはフォルダ名が不正です．"
+                        f"`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`（英小文字・数字・`_`・`-` のみ）に配置してください"
+                    )
+            elif not is_maintainer:
                 reject_errors.append(
-                    f"`{rel_path}`: 許可されたパス（`board/<id>/` または `component/<category>/<id>/`）以外の変更は禁止されています"
+                    f"`{rel_path}`: 許可されたパス（`board/<カテゴリ>/<基板ID>/` または `component/<カテゴリ>/<部品ID>/`）以外の変更は禁止されています"
                 )
             continue
-        kind, folder_rel, _inner = parsed
-        touched_folders.setdefault(folder_rel, (kind, []) )[1].append((status, rel_path))
+        kind, cat_slug, folder_rel, _inner = parsed
+        if kind == "board" and cat_slug not in ALLOWED_BOARD_CATEGORIES:
+            fix_errors.append(
+                f"`{rel_path}`: 基板カテゴリ `{cat_slug}` は許可されていません（許可: {', '.join(sorted(ALLOWED_BOARD_CATEGORIES))}）"
+            )
+            continue
+        if kind == "component" and cat_slug not in ALLOWED_COMPONENT_CATEGORIES:
+            fix_errors.append(
+                f"`{rel_path}`: 部品カテゴリ `{cat_slug}` は許可されていません（許可: {', '.join(sorted(ALLOWED_COMPONENT_CATEGORIES))}）"
+            )
+            continue
+        touched_folders.setdefault(folder_rel, (kind, []))[1].append((status, rel_path))
 
     # Maintainer infrastructure-only PR (no library folders touched) -> manual review
     if is_maintainer and not touched_folders and changed_entries:
@@ -687,6 +740,7 @@ def validate_pr(
     # Check all files inside touched folders
     total_bytes = 0
     existing_index = scan_existing_libraries(repo_root, set(touched_folders.keys()))
+    official = load_official_snapshot()
     seen_pr_board_ids: set[str] = set()
     seen_pr_comp_ids: set[str] = set()
 
@@ -712,6 +766,10 @@ def validate_pr(
                 bid = str(data.get("id") or "").strip()
                 bname = str(data.get("name") or "").strip()
                 author, lic = extract_author_license(data)
+                if bid.lower() in official["board_ids"]:
+                    fix_errors.append(
+                        f"`{folder_rel}`: 基板 ID `{bid}` は NihiPerfCAD 本体の公式標準ライブラリにすでに収録されています"
+                    )
                 if bid.lower() in existing_index["board_ids"]:
                     fix_errors.append(
                         f"`{folder_rel}`: 基板 ID `{bid}` は既存ライブラリ `{existing_index['board_ids'][bid.lower()]}` と重複しています"
@@ -724,9 +782,13 @@ def validate_pr(
                         f"`{folder_rel}`: 基板名 `{bname}` は既存ライブラリ `{existing_index['board_names'][bname.lower()]}` と重複しています"
                     )
                 gh = board_geometry_hash(data)
+                if gh and gh in official["board_geom"]:
+                    warnings.append(
+                        f"`{folder_rel}`: 本体公式基板（{', '.join(official['board_geom'][gh])}）と外形・穴グリッドが一致しています．重複投稿でないかご確認ください．"
+                    )
                 if gh and gh in existing_index["board_geom"]:
                     warnings.append(
-                        f"`{folder_rel}`: 既存基板（{', '.join(existing_index['board_geom'][gh])}）と外形・穴グリッドが一致しています．重複投稿でないかご確認ください．"
+                        f"`{folder_rel}`: 既存コミュニティ基板（{', '.join(existing_index['board_geom'][gh])}）と外形・穴グリッドが一致しています．重複投稿でないかご確認ください．"
                     )
                 validated_items.append(
                     {"kind": "board", "folder": folder_rel, "id": bid, "name": bname, "author": author, "license": lic}
@@ -738,6 +800,10 @@ def validate_pr(
                 cname = str(data.get("name") or "").strip()
                 ccat = str(data.get("category") or "").strip()
                 author, lic = extract_author_license(data)
+                if cid.lower() in official["component_ids"]:
+                    fix_errors.append(
+                        f"`{folder_rel}`: 部品 ID `{cid}` は NihiPerfCAD 本体の公式標準ライブラリにすでに収録されています"
+                    )
                 if cid.lower() in existing_index["comp_ids"]:
                     fix_errors.append(
                         f"`{folder_rel}`: 部品 ID `{cid}` は既存ライブラリ `{existing_index['comp_ids'][cid.lower()]}` と重複しています"
@@ -751,9 +817,13 @@ def validate_pr(
                         f"`{folder_rel}`: 部品名 `{cname}` は同一カテゴリ内の既存ライブラリ `{existing_index['comp_names'][name_key]}` と重複しています"
                     )
                 gh = component_geometry_hash(data)
+                if gh and gh in official["component_geom"]:
+                    warnings.append(
+                        f"`{folder_rel}`: 本体公式部品（{', '.join(official['component_geom'][gh])}）とピン配置・外形が一致しています．同一パッケージの型番違い重複でないかご確認ください（実装姿勢や固有ピンアサインが異なる場合は問題ありません）．"
+                    )
                 if gh and gh in existing_index["comp_geom"]:
                     warnings.append(
-                        f"`{folder_rel}`: 既存部品（{', '.join(existing_index['comp_geom'][gh])}）とピン配置・外形形状が一致しています．同一パッケージの重複投稿でないかご確認ください．"
+                        f"`{folder_rel}`: 既存コミュニティ部品（{', '.join(existing_index['comp_geom'][gh])}）とピン配置・外形形状が一致しています．同一パッケージの型番違い重複でないかご確認ください．"
                     )
                 validated_items.append(
                     {"kind": "component", "folder": folder_rel, "id": cid, "name": cname, "author": author, "license": lic}
@@ -792,16 +862,17 @@ def validate_all_in_repo(repo_root: Path) -> int:
     for kind, base_dir in [("board", repo_root / "board"), ("component", repo_root / "component")]:
         if not base_dir.is_dir():
             continue
-        if kind == "board":
-            folders = [p for p in sorted(base_dir.iterdir()) if p.is_dir()]
-        else:
-            folders = [
-                comp
-                for cat in sorted(base_dir.iterdir())
-                if cat.is_dir()
-                for comp in sorted(cat.iterdir())
-                if comp.is_dir()
-            ]
+        allowed_cats = ALLOWED_BOARD_CATEGORIES if kind == "board" else ALLOWED_COMPONENT_CATEGORIES
+        folders = []
+        for cat in sorted(base_dir.iterdir()):
+            if not cat.is_dir():
+                continue
+            if cat.name not in allowed_cats:
+                fix_errors.append(f"`{kind}/{cat.name}`: 許可されていないカテゴリフォルダです")
+                continue
+            for item in sorted(cat.iterdir()):
+                if item.is_dir():
+                    folders.append(item)
         for folder_abs in folders:
             folder_rel = folder_abs.relative_to(repo_root).as_posix()
             for fp in sorted(p for p in folder_abs.rglob("*") if p.is_file() or p.is_symlink()):

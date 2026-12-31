@@ -14,7 +14,7 @@
 
 本リポジトリでは，`component_list.txt` / `board_list.txt` をリポジトリ側では管理せず，ユーザーが **欲しい部品・基板だけを 1 個ずつ選んで導入できる** 構成にしています．
 
-1. **[Web カタログ](https://nihinihikun.github.io/NihiPerfCAD-Community-Library/)** を開き，欲しい部品や基板を検索して **「⬇ ZIP」** ボタンから個別 ZIP をダウンロードします．
+1. **[Web カタログ](https://nihinihikun.github.io/NihiPerfCAD-Community-Library/)** を開き，欲しい部品や基板をカテゴリやキーワードで検索して **「⬇ ZIP」** ボタンから個別 ZIP をダウンロードします．
 2. ZIP を展開し，中のフォルダを NihiPerfCAD のローカル `library/` 配下へコピーします（ZIP 内の `HOW_TO_INSTALL.txt` にも手順が記載されています）：
    - **部品の場合**: `library/component/<category>/<component_id>/`
    - **基板の場合**: `library/board/<board_id>/`
@@ -29,34 +29,46 @@
 
 自作の基板・部品ライブラリをみんなと共有したい方は，**[CONTRIBUTING.md](CONTRIBUTING.md)** の手順に沿って Pull Request（PR）を送ってください．
 
-1. このリポジトリを Fork し，`board/<board_id>/` または `component/<category>/<component_id>/` にフォルダを追加して PR を作成します（ZIP ファイルの作成は不要です．マージ後に GitHub Actions が自動生成します）．
-2. GitHub Actions が以下を **完全自動で検証** します：
-   - パス・権限チェック（他人のライブラリや設定ファイルの改変禁止）
-   - ファイル拡張子ホワイトリスト・バイナリ偽装・XSS・サイズ上限チェック
-   - `board.toml` / `component.toml` の構文・スキーマ・ピン・外形妥当性チェック
-   - `author` / オープンライセンス表記および ID・名前・形状の重複チェック
-3. すべて合格すると **自動で Approve → Squash Merge** され，数分以内に個別 ZIP と Web カタログへ自動公開されます．
+- **重複投稿に関する基本方針**: 既存の標準・コミュニティライブラリと同じ汎用パッケージの型番違い（例：同じ TO-220 の IRF510 と IRF520）の重複追加は避け，**パッケージ形状・実装姿勢（縦置き／横倒し等）・固有のピン配列が異なる部品・モジュール・基板** を投稿してください．
+- **投稿手順**:
+  1. このリポジトリを Fork し，所定のカテゴリフォルダ配下（`board/<category>/<board_id>/` または `component/<category>/<component_id>/`）にフォルダを追加して PR を作成します（ZIP ファイルの作成は不要です．マージ後に GitHub Actions が自動生成します）．
+  2. GitHub Actions がパス・拡張子・セキュリティ・TOML スキーマ・ライセンス・公式＆既存ライブラリとの重複を **完全自動で検証** します．
+  3. すべて合格すると **自動で Approve → Squash Merge** され，数分以内に個別 ZIP と Web カタログへ自動公開されます．
 
 ---
 
-## 3. ディレクトリ構成
+## 3. カテゴリ構成
 
 ```text
 NihiPerfCAD-Community-Library/
 ├── board/
-│   └── <board_id>/
-│       └── board.toml
+│   ├── akizuki/            # 秋月電子系（標準未収録のサイズ・特殊基板）
+│   ├── sunhayato/          # サンハヤト系ユニバーサル基板
+│   ├── commercial/         # その他市販品
+│   └── custom/             # オリジナル形状・特定ケース向け基板
 ├── component/
-│   └── <category>/
-│       └── <component_id>/
-│           └── component.toml
+│   ├── resistor/           # 抵抗・半固定抵抗・抵抗アレイ
+│   ├── capacitor/          # コンデンサ
+│   ├── diode/              # ダイオード・LED・フォトカプラ
+│   ├── inductor/           # インダクタ・コイル・水晶振動子
+│   ├── transistor/         # トランジスタ・MOSFET・三端子レギュレータ
+│   ├── ic/                 # IC・ソケット・DIP 変換基板
+│   ├── connector/          # コネクタ・ピンヘッダ・端子台・ジャック
+│   ├── switch/             # スイッチ・リレー・ロータリーエンコーダ
+│   ├── dcdc/               # DC-DC コンバータ・電源モジュール
+│   ├── mcu_board/          # マイコンボード・開発ボード
+│   ├── sensor/             # センサーモジュール
+│   ├── display/            # 表示器（OLED・LCD・7 セグ等）
+│   ├── module/             # 通信・モータードライバ・オーディオ・その他モジュール
+│   └── other/              # その他（ブザー・電池ホルダ・ヒートシンク等）
 ├── scripts/
-│   ├── validate_pr.py      # PR自動検証スクリプト（読み取り専用）
-│   └── build_catalog.py    # 個別ZIP・SVGプレビュー・Webカタログ自動生成
+│   ├── validate_pr.py          # PR 自動検証スクリプト（読み取り専用）
+│   ├── build_catalog.py        # 個別 ZIP・SVG プレビュー・Web カタログ自動生成
+│   └── official_catalog_ids.json # 本体公式標準ライブラリの重複照合リスト
 └── .github/workflows/
-    ├── validate_pr.yml     # 第1段: PR自動検証
-    ├── auto_review.yml     # 第2段: 自動コメント・Approve・Merge / Reject
-    └── build_catalog.yml   # 個別ZIP & GitHub Pages カタログ公開
+    ├── validate_pr.yml         # 第 1 段: PR 自動検証
+    ├── auto_review.yml         # 第 2 段: 自動コメント・Approve・Merge / Reject
+    └── build_catalog.yml       # 個別 ZIP & GitHub Pages カタログ公開
 ```
 
 ---

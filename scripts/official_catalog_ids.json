@@ -1,0 +1,520 @@
+{
+  "board_ids": [
+    "akizuki_ae_a_single",
+    "akizuki_ae_a_th",
+    "akizuki_ae_b_127mm",
+    "akizuki_ae_b_bb",
+    "akizuki_ae_b_single",
+    "akizuki_ae_b_th",
+    "akizuki_ae_c_127mm",
+    "akizuki_ae_c_200mm",
+    "akizuki_ae_c_bb",
+    "akizuki_ae_c_single",
+    "akizuki_ae_c_th",
+    "akizuki_ae_d_bb",
+    "akizuki_ae_d_single",
+    "akizuki_ae_d_th",
+    "akizuki_round_27mm",
+    "akizuki_round_50mm",
+    "akizuki_slim_long",
+    "akizuki_strip_c"
+  ],
+  "board_geom": {
+    "6ab02b48db330048": [
+      "akizuki_ae_a_single"
+    ],
+    "b17b093e0ce0ce8c": [
+      "akizuki_ae_a_th"
+    ],
+    "83101bac9b30d44b": [
+      "akizuki_ae_b_127mm"
+    ],
+    "3967278937341993": [
+      "akizuki_ae_b_bb"
+    ],
+    "26f79edfb1b92c1f": [
+      "akizuki_ae_b_single"
+    ],
+    "7e485b3fa8f2ecf3": [
+      "akizuki_ae_b_th"
+    ],
+    "c3d307a9b6529d1b": [
+      "akizuki_ae_c_127mm"
+    ],
+    "d03d97c99577f808": [
+      "akizuki_ae_c_200mm"
+    ],
+    "2caf8bf1c18e69b4": [
+      "akizuki_ae_c_bb"
+    ],
+    "47f59b9e95b39982": [
+      "akizuki_ae_c_single"
+    ],
+    "00808fc4d4cf215c": [
+      "akizuki_ae_c_th"
+    ],
+    "af4309548ab42599": [
+      "akizuki_ae_d_bb"
+    ],
+    "d53e571e7b3a82ff": [
+      "akizuki_ae_d_single"
+    ],
+    "e5799de9acf327be": [
+      "akizuki_ae_d_th"
+    ],
+    "fb571de38ffeb0d1": [
+      "akizuki_round_27mm"
+    ],
+    "1a4b28658667337f": [
+      "akizuki_round_50mm"
+    ],
+    "f594088174f8c667": [
+      "akizuki_slim_long"
+    ],
+    "cc14c785aec12e49": [
+      "akizuki_strip_c"
+    ]
+  },
+  "component_ids": [
+    "capacitor/ceramic_5mm",
+    "capacitor/electrolytic_10mm",
+    "capacitor/electrolytic_5mm",
+    "capacitor/electrolytic_6_3mm",
+    "capacitor/electrolytic_8mm",
+    "capacitor/film_508mm",
+    "capacitor/mlcc_254mm",
+    "capacitor/supercap_11mm",
+    "capacitor/tantalum_254mm",
+    "capacitor/trimmer_cap_508",
+    "connector/audio_jack_35mm",
+    "connector/dc_jack_21mm",
+    "connector/jst_xa_2p",
+    "connector/jst_xa_2p_ra",
+    "connector/jst_xa_3p",
+    "connector/jst_xa_3p_ra",
+    "connector/jst_xa_4p",
+    "connector/jst_xa_4p_ra",
+    "connector/jst_xh_2p",
+    "connector/jst_xh_2p_ra",
+    "connector/jst_xh_3p",
+    "connector/jst_xh_3p_ra",
+    "connector/jst_xh_4p",
+    "connector/jst_xh_4p_ra",
+    "connector/jst_xh_5p",
+    "connector/jst_xh_5p_ra",
+    "connector/jst_xh_6p",
+    "connector/jst_xh_6p_ra",
+    "connector/jumper_shunt_2p",
+    "connector/pin_header",
+    "connector/pin_header_right_angle",
+    "connector/pin_socket",
+    "connector/rca_jack_2p",
+    "connector/rj45_jack_8p",
+    "connector/sma_jack_5p",
+    "connector/terminal_block_2p_254",
+    "connector/terminal_block_2p_508",
+    "connector/terminal_block_3p_254",
+    "connector/terminal_block_3p_508",
+    "connector/terminal_block_4p_508",
+    "connector/test_pin_1p",
+    "connector/usb_b_4p",
+    "connector/usb_micro_dip_5p",
+    "dcdc/ae_lmr14050_buck",
+    "dcdc/ae_lxdc55_3pin",
+    "dcdc/ae_njw4131_buck",
+    "dcdc/ae_okl_t6_buck",
+    "dcdc/ae_tps61230_boost",
+    "dcdc/ae_tps63000_buckboost",
+    "dcdc/ae_tps63802_buckboost",
+    "dcdc/ae_tps7a4700",
+    "dcdc/ae_xc9306_buckboost",
+    "dcdc/ae_xcl102_boost",
+    "dcdc/iso_dip8_1w",
+    "dcdc/iso_sip4_b0505s",
+    "dcdc/iso_sip7_dual_mau",
+    "dcdc/iso_sip7_gate_drv",
+    "dcdc/mp1584_mini_buck",
+    "dcdc/sip3_horizontal",
+    "dcdc/sip3_vertical",
+    "diode/bridge_dip4",
+    "diode/do35",
+    "diode/do41",
+    "diode/led_3mm",
+    "diode/led_5mm",
+    "diode/led_7seg_1digit",
+    "diode/led_rgb_5mm",
+    "diode/photointerrupter_4p",
+    "ic/dip14_300mil",
+    "ic/dip16_300mil",
+    "ic/dip18_300mil",
+    "ic/dip20_300mil",
+    "ic/dip24_300mil",
+    "ic/dip24_600mil",
+    "ic/dip28_300mil",
+    "ic/dip28_600mil",
+    "ic/dip32_600mil",
+    "ic/dip40_600mil",
+    "ic/dip4_300mil",
+    "ic/dip6_300mil",
+    "ic/dip8_300mil",
+    "ic/sip9_254mm",
+    "inductor/axial_inductor",
+    "inductor/ceramic_res_3pin",
+    "inductor/crystal_cyl_32k",
+    "inductor/crystal_hc49s",
+    "inductor/piezo_buzzer_12mm",
+    "inductor/radial_inductor_8mm",
+    "mcu_board/ae_adt7410",
+    "mcu_board/ae_aqm0802a",
+    "mcu_board/ae_bme280",
+    "mcu_board/ae_bno055",
+    "mcu_board/ae_ch340e",
+    "mcu_board/ae_drv8835",
+    "mcu_board/ae_ft234x",
+    "mcu_board/ae_pca9306",
+    "mcu_board/ae_tb6612",
+    "mcu_board/arduino_nano",
+    "mcu_board/arduino_pro_mini",
+    "mcu_board/dht11_sensor",
+    "mcu_board/esp32_devkitc",
+    "mcu_board/hx711_adc",
+    "mcu_board/ir_receiver_3pin",
+    "mcu_board/lcd_1602_16p",
+    "mcu_board/oled_ssd1306_i2c",
+    "mcu_board/pam8403_amp",
+    "mcu_board/raspberry_pi_pico",
+    "mcu_board/seeed_xiao",
+    "mcu_board/usb_c_breakout_6p",
+    "resistor/axial_1_2w",
+    "resistor/axial_1_4w",
+    "resistor/cds_ldr",
+    "resistor/cement_5w",
+    "resistor/pot_dual_6pin",
+    "resistor/pot_rv09_3pin",
+    "resistor/res_array_sip8",
+    "resistor/res_array_sip9",
+    "resistor/trimpot_3006p",
+    "resistor/trimpot_3296w",
+    "resistor/trimpot_3pin",
+    "resistor/trimpot_triangle",
+    "switch/dip_rotary_10p",
+    "switch/dip_switch_4p",
+    "switch/dip_switch_8p",
+    "switch/fuse_holder_5x20",
+    "switch/polyfuse_508",
+    "switch/relay_dpdt_g5v2",
+    "switch/relay_spdt_g5v1",
+    "switch/rotary_encoder_5p",
+    "switch/slide_switch_dpdt",
+    "switch/slide_switch_spdt",
+    "switch/tact_switch_12mm",
+    "switch/tact_switch_2pin",
+    "switch/tact_switch_6mm",
+    "switch/toggle_switch_spdt",
+    "transistor/sot223_dip",
+    "transistor/sot23_dip",
+    "transistor/to126",
+    "transistor/to220",
+    "transistor/to220_horizontal",
+    "transistor/to247",
+    "transistor/to247_4pin",
+    "transistor/to247_horizontal",
+    "transistor/to251",
+    "transistor/to3",
+    "transistor/to92",
+    "transistor/to92l"
+  ],
+  "component_geom": {
+    "439827a3e512a79c": [
+      "capacitor/ceramic_5mm"
+    ],
+    "a165ffb1a244ea71": [
+      "capacitor/electrolytic_10mm",
+      "capacitor/electrolytic_8mm",
+      "capacitor/film_508mm",
+      "capacitor/supercap_11mm",
+      "capacitor/trimmer_cap_508",
+      "connector/rca_jack_2p",
+      "connector/terminal_block_2p_508",
+      "inductor/crystal_hc49s",
+      "inductor/radial_inductor_8mm",
+      "resistor/cds_ldr",
+      "switch/polyfuse_508",
+      "switch/tact_switch_2pin"
+    ],
+    "4d41f9acc8fd066d": [
+      "capacitor/electrolytic_5mm",
+      "capacitor/electrolytic_6_3mm",
+      "capacitor/mlcc_254mm",
+      "capacitor/tantalum_254mm",
+      "connector/jst_xa_2p",
+      "connector/jst_xa_2p_ra",
+      "connector/jst_xh_2p",
+      "connector/jst_xh_2p_ra",
+      "connector/jumper_shunt_2p",
+      "connector/terminal_block_2p_254",
+      "diode/led_3mm",
+      "diode/led_5mm",
+      "inductor/crystal_cyl_32k"
+    ],
+    "4ac430aadcb3dd37": [
+      "connector/audio_jack_35mm"
+    ],
+    "acc0505e6de74e74": [
+      "connector/dc_jack_21mm"
+    ],
+    "580bf359f5e91cca": [
+      "connector/jst_xa_3p",
+      "connector/jst_xa_3p_ra",
+      "connector/jst_xh_3p",
+      "connector/jst_xh_3p_ra",
+      "connector/terminal_block_3p_254",
+      "dcdc/ae_lxdc55_3pin",
+      "dcdc/sip3_horizontal",
+      "dcdc/sip3_vertical",
+      "inductor/ceramic_res_3pin",
+      "mcu_board/ir_receiver_3pin",
+      "resistor/pot_rv09_3pin",
+      "resistor/trimpot_3296w",
+      "resistor/trimpot_3pin",
+      "switch/slide_switch_spdt",
+      "switch/toggle_switch_spdt",
+      "transistor/sot23_dip",
+      "transistor/to126",
+      "transistor/to220",
+      "transistor/to220_horizontal",
+      "transistor/to251",
+      "transistor/to92",
+      "transistor/to92l"
+    ],
+    "464d5339acc66248": [
+      "connector/jst_xa_4p",
+      "connector/jst_xa_4p_ra",
+      "connector/jst_xh_4p",
+      "connector/jst_xh_4p_ra",
+      "dcdc/ae_lmr14050_buck",
+      "dcdc/ae_njw4131_buck",
+      "dcdc/ae_tps61230_boost",
+      "dcdc/ae_tps63802_buckboost",
+      "dcdc/iso_sip4_b0505s",
+      "diode/led_rgb_5mm",
+      "mcu_board/ae_ft234x",
+      "mcu_board/dht11_sensor",
+      "mcu_board/oled_ssd1306_i2c"
+    ],
+    "e409695988ad460f": [
+      "connector/jst_xh_5p",
+      "connector/jst_xh_5p_ra",
+      "connector/usb_micro_dip_5p",
+      "mcu_board/ae_aqm0802a"
+    ],
+    "d3441802665600c2": [
+      "connector/jst_xh_6p",
+      "connector/jst_xh_6p_ra",
+      "dcdc/ae_okl_t6_buck",
+      "dcdc/ae_tps63000_buckboost",
+      "mcu_board/ae_bme280",
+      "mcu_board/ae_ch340e",
+      "mcu_board/usb_c_breakout_6p"
+    ],
+    "1878b7fbef1cb82e": [
+      "connector/pin_header"
+    ],
+    "4954605f40d7bb3e": [
+      "connector/pin_header_right_angle"
+    ],
+    "077eb5cc9673a06a": [
+      "connector/pin_socket"
+    ],
+    "33ee1b06f56e6b57": [
+      "connector/rj45_jack_8p"
+    ],
+    "5fdc300e51b36e99": [
+      "connector/sma_jack_5p"
+    ],
+    "4a52f8217d4f942b": [
+      "connector/terminal_block_3p_508",
+      "transistor/to247",
+      "transistor/to247_horizontal"
+    ],
+    "8f236affd48c1552": [
+      "connector/terminal_block_4p_508"
+    ],
+    "a0d70cf9c406e930": [
+      "connector/test_pin_1p"
+    ],
+    "a31e9899e73ad493": [
+      "connector/usb_b_4p"
+    ],
+    "de35c4cc1206bfad": [
+      "dcdc/ae_tps7a4700"
+    ],
+    "03f89b35bb7968e3": [
+      "dcdc/ae_xc9306_buckboost",
+      "dcdc/ae_xcl102_boost",
+      "ic/dip6_300mil"
+    ],
+    "547561ba3769dc61": [
+      "dcdc/iso_dip8_1w"
+    ],
+    "893cc624fd77ae8b": [
+      "dcdc/iso_sip7_dual_mau"
+    ],
+    "e3bcb70aa5bcf53e": [
+      "dcdc/iso_sip7_gate_drv"
+    ],
+    "f9fad3ebde7f4ac6": [
+      "dcdc/mp1584_mini_buck"
+    ],
+    "230bd1beb078e7c8": [
+      "diode/bridge_dip4"
+    ],
+    "05576bc95c95df81": [
+      "diode/do35"
+    ],
+    "5a2b7ec3965926ac": [
+      "diode/do41"
+    ],
+    "02c3401359a2ff60": [
+      "diode/led_7seg_1digit"
+    ],
+    "7e9bb0350be839e2": [
+      "diode/photointerrupter_4p"
+    ],
+    "134b86b149bfbc29": [
+      "ic/dip14_300mil"
+    ],
+    "0a96b4f2b0e88b44": [
+      "ic/dip16_300mil",
+      "switch/dip_switch_8p"
+    ],
+    "2b49cf657a4adfeb": [
+      "ic/dip18_300mil"
+    ],
+    "4f508bc8f2bdf28e": [
+      "ic/dip20_300mil"
+    ],
+    "cbd1b7fd5b29f799": [
+      "ic/dip24_300mil"
+    ],
+    "c085d8aab9715b24": [
+      "ic/dip24_600mil",
+      "mcu_board/arduino_pro_mini"
+    ],
+    "a7cbe1c214d31316": [
+      "ic/dip28_300mil"
+    ],
+    "8977643cf21b4a2c": [
+      "ic/dip28_600mil"
+    ],
+    "f84b1912b8849124": [
+      "ic/dip32_600mil"
+    ],
+    "b93598fed72e0e7b": [
+      "ic/dip40_600mil"
+    ],
+    "ebe00b2b49a3cefe": [
+      "ic/dip4_300mil"
+    ],
+    "344a4003cbea6649": [
+      "ic/dip8_300mil",
+      "mcu_board/ae_bno055",
+      "mcu_board/ae_pca9306",
+      "switch/dip_switch_4p"
+    ],
+    "e85802a8a6afdf4d": [
+      "ic/sip9_254mm",
+      "resistor/res_array_sip9"
+    ],
+    "1206a281f978b19d": [
+      "inductor/axial_inductor"
+    ],
+    "9d5ec3029bf48af2": [
+      "inductor/piezo_buzzer_12mm"
+    ],
+    "31445963b94771a8": [
+      "mcu_board/ae_adt7410"
+    ],
+    "988bb0c8d25b456a": [
+      "mcu_board/ae_drv8835"
+    ],
+    "b0b3b06388014e2c": [
+      "mcu_board/ae_tb6612"
+    ],
+    "def3ff8129c29303": [
+      "mcu_board/arduino_nano"
+    ],
+    "ae417cd3b24bcc7a": [
+      "mcu_board/esp32_devkitc"
+    ],
+    "3c6737bdbf510f7a": [
+      "mcu_board/hx711_adc"
+    ],
+    "b34732f49d82e698": [
+      "mcu_board/lcd_1602_16p"
+    ],
+    "7029caf4952d5934": [
+      "mcu_board/pam8403_amp"
+    ],
+    "9d6f0b63092a278a": [
+      "mcu_board/raspberry_pi_pico"
+    ],
+    "43dcb24556f3ff54": [
+      "mcu_board/seeed_xiao"
+    ],
+    "90c9ff086d8b4a17": [
+      "resistor/axial_1_2w"
+    ],
+    "6a37ea38049bdf08": [
+      "resistor/axial_1_4w"
+    ],
+    "d5a1dc65278c74b7": [
+      "resistor/cement_5w"
+    ],
+    "f184937b37898766": [
+      "resistor/pot_dual_6pin"
+    ],
+    "c95aabf166ed2c5e": [
+      "resistor/res_array_sip8"
+    ],
+    "e6033beda2bcfc4e": [
+      "resistor/trimpot_3006p"
+    ],
+    "f3a2c4cb1b93c528": [
+      "resistor/trimpot_triangle"
+    ],
+    "a27a14b9ce970881": [
+      "switch/dip_rotary_10p"
+    ],
+    "57d24eef53ac3d6f": [
+      "switch/fuse_holder_5x20"
+    ],
+    "939413de0c534a12": [
+      "switch/relay_dpdt_g5v2"
+    ],
+    "434e6c0d47d6d5c1": [
+      "switch/relay_spdt_g5v1"
+    ],
+    "67b75145144be574": [
+      "switch/rotary_encoder_5p"
+    ],
+    "bafa7f7bedd680cf": [
+      "switch/slide_switch_dpdt"
+    ],
+    "3cd0af55d9f149f9": [
+      "switch/tact_switch_12mm"
+    ],
+    "e8f7cd6628b21c66": [
+      "switch/tact_switch_6mm"
+    ],
+    "386228c38a87dc05": [
+      "transistor/sot223_dip"
+    ],
+    "586e4b36f1cf48a0": [
+      "transistor/to247_4pin"
+    ],
+    "993c5efce348c3db": [
+      "transistor/to3"
+    ]
+  }
+}

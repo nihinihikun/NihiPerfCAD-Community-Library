@@ -509,49 +509,57 @@ def build_catalog(repo_root: Path, out_dir: Path) -> None:
     board_count = 0
     comp_count = 0
 
-    # Boards
+    # Boards: board/<board_category>/<board_id>/board.toml
+    board_cat_labels = {
+        "akizuki": "Boards / Akizuki",
+        "sunhayato": "Boards / Sunhayato",
+        "commercial": "Boards / Commercial",
+        "custom": "Boards / Custom",
+    }
     board_root = repo_root / "board"
     if board_root.is_dir():
-        for folder in sorted(p for p in board_root.iterdir() if p.is_dir()):
-            tp = folder / "board.toml"
-            if not tp.is_file():
-                continue
-            data = tomllib.loads(tp.read_text(encoding="utf-8"))
-            rel = f"board/{folder.name}"
-            bid = str(data.get("id") or folder.name)
-            author, lic = extract_meta(data)
-            zip_rel = f"zips/board/{folder.name}.zip"
-            zip_bytes = make_zip_for_folder(folder, "board", rel, out_dir / zip_rel)
+        for cat_dir in sorted(p for p in board_root.iterdir() if p.is_dir()):
+            for folder in sorted(p for p in cat_dir.iterdir() if p.is_dir()):
+                tp = folder / "board.toml"
+                if not tp.is_file():
+                    continue
+                data = tomllib.loads(tp.read_text(encoding="utf-8"))
+                rel = f"board/{cat_dir.name}/{folder.name}"
+                bid = str(data.get("id") or folder.name)
+                author, lic = extract_meta(data)
+                slug = f"{cat_dir.name}__{folder.name}"
+                zip_rel = f"zips/board/{slug}.zip"
+                zip_bytes = make_zip_for_folder(folder, "board", rel, out_dir / zip_rel)
 
-            prev_rel = f"previews/board/{folder.name}.svg"
-            prev_abs = out_dir / prev_rel
-            prev_abs.parent.mkdir(parents=True, exist_ok=True)
-            prev_abs.write_text(render_board_svg(data), encoding="utf-8")
+                prev_rel = f"previews/board/{slug}.svg"
+                prev_abs = out_dir / prev_rel
+                prev_abs.parent.mkdir(parents=True, exist_ok=True)
+                prev_abs.write_text(render_board_svg(data), encoding="utf-8")
 
-            ol = data.get("outline") or {}
-            if ol.get("shape") == "rect":
-                spec = f"{ol.get('width_um', 0)/1000:.1f}×{ol.get('height_um', 0)/1000:.1f}mm"
-            else:
-                spec = str(ol.get("shape", "board"))
+                ol = data.get("outline") or {}
+                if ol.get("shape") == "rect":
+                    spec = f"{ol.get('width_um', 0)/1000:.1f}×{ol.get('height_um', 0)/1000:.1f}mm"
+                else:
+                    spec = str(ol.get("shape", "board"))
 
-            items.append({
-                "kind": "board",
-                "id": bid,
-                "name": str(data.get("name") or bid),
-                "name_ja": str((data.get("name_i18n") or {}).get("ja") or ""),
-                "category": "Boards",
-                "description": str(data.get("description") or ""),
-                "author": author,
-                "license": lic,
-                "folder": rel,
-                "list_entry": rel,
-                "zip_path": zip_rel,
-                "zip_bytes": zip_bytes,
-                "preview_svg": prev_rel,
-                "spec_badge": spec,
-                "kicad_footprints": [],
-            })
-            board_count += 1
+                items.append({
+                    "kind": "board",
+                    "id": bid,
+                    "name": str(data.get("name") or bid),
+                    "name_ja": str((data.get("name_i18n") or {}).get("ja") or ""),
+                    "category": board_cat_labels.get(cat_dir.name, f"Boards / {cat_dir.name}"),
+                    "description": str(data.get("description") or ""),
+                    "author": author,
+                    "license": lic,
+                    "folder": rel,
+                    "list_entry": f"board/{folder.name}",
+                    "zip_path": zip_rel,
+                    "zip_bytes": zip_bytes,
+                    "preview_svg": prev_rel,
+                    "spec_badge": spec,
+                    "kicad_footprints": [],
+                })
+                board_count += 1
 
     # Components
     comp_root = repo_root / "component"
